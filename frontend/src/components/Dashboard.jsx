@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Box,
   Card,
@@ -14,12 +14,105 @@ import {
 } from '@mui/material';
 import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import TrendingDownIcon from '@mui/icons-material/TrendingDown';
+import ShowChartIcon from '@mui/icons-material/ShowChart';
 import SignalCard from './SignalCard';
 import CorrelationHeatmap from './CorrelationHeatmap';
+import chartDataService from '../services/chartData';
 
 function Dashboard({ signals, btcMovement, prices, connected }) {
   const [sortBy, setSortBy] = useState('symbol'); // 'symbol', 'probability', 'confidence'
-  const [filterConfidence, setFilterConfidence] = useState('all'); // '  all', 'high', 'medium', 'low'
+  const [filterConfidence, setFilterConfidence] = useState('all'); // 'all', 'high', 'medium', 'low'
+  const [chartData, setChartData] = useState({}); // Historical OHLCV chart data
+  const [loadingCharts, setLoadingCharts] = useState(true);
+
+  // Fetch historical chart data on mount
+  useEffect(() => {
+    const fetchHistoricalData = async () => {
+      console.log('Fetching historical chart data...');
+      setLoadingCharts(true);
+      
+      // Get all unique symbols from signals
+      const symbols = Array.from(new Set([
+        'BTC',
+        ...signals.map(s => s.symbol),
+        'ETH', 'BNB', 'XRP', 'ADA', 'SOL', 'DOGE', 'AVAX', 'MATIC' // Default coins
+      ]));
+      
+      const data = await chartDataService.getMultipleCharts(symbols, 100);
+      setChartData(data);
+      setLoadingCharts(false);
+      
+      console.log(`Loaded historical data for ${Object.keys(data).length} symbols`);
+    };
+    
+    fetchHistoricalData();
+  }, []); // Run once on mount
+
+  // Merge live price updates with historical data
+  useEffect(() => {
+    if (prices && Object.keys(prices).length > 0) {
+      setChartData(prev => {
+        const updated = { ...prev };
+        
+        Object.keys(prices).forEach(symbol => {
+          if (!updated[symbol]) {
+            // Initialize if we don't have historical data yet
+            updated[symbol] = [];
+          }
+          
+          // Create new candle from live price
+          const timestamp = Date.now();
+          const price = prices[symbol];
+          
+          const lastCandle = updated[symbol][updated[symbol].length - 1];
+          
+          // If this is a new minute, create new candle; otherwise update last candle
+          if (lastCandle) {
+            const lastTime = lastCandle.timestamp;
+            const currentMinute = Math.floor(timestamp / 60000) * 60000;
+            const lastMinute = Math.floor(lastTime / 60000) * 60000;
+            
+            if (currentMinute > lastMinute) {
+              // New candle
+              updated[symbol] = [
+                ...updated[symbol],
+                {
+                  timestamp: currentMinute,
+                  open: price,
+                  high: price,
+                  low: price,
+                  close: price,
+                  volume: 0
+                }
+              ].slice(-100); // Keep last 100
+            } else {
+              // Update existing candle
+              updated[symbol] = [...updated[symbol]];
+              const idx = updated[symbol].length - 1;
+              updated[symbol][idx] = {
+                ...updated[symbol][idx],
+                high: Math.max(updated[symbol][idx].high, price),
+                low: Math.min(updated[symbol][idx].low, price),
+                close: price
+              };
+            }
+          } else {
+            // First candle
+            updated[symbol] = [{
+              timestamp: Math.floor(timestamp / 60000) * 60000,
+              open: price,
+              high: price,
+              low: price,
+              close: price,
+              volume: 0
+            }];
+          }
+        });
+        
+        return updated;
+      });
+    }
+  }, [prices]);
 
   // Filter signals based on confidence
   const filteredSignals = signals.filter((signal) => {
@@ -59,7 +152,7 @@ function Dashboard({ signals, btcMovement, prices, connected }) {
       >
         <CardContent>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Box>
+            <Box sx={{ width: '100vw', mx: 0, px: 2 }}>
               <Typography variant="h5" component="div" gutterBottom>
                 Bitcoin (BTC)
               </Typography>
@@ -134,11 +227,22 @@ function Dashboard({ signals, btcMovement, prices, connected }) {
         </Alert>
       )}
 
+      {/* Chart Instructions */}
+      {signals.length > 0 && (
+        <Alert severity="info" sx={{ mb: 3 }} icon={<ShowChartIcon />}>
+          <strong>💡 Tip:</strong> Click the 📊 chart icon on any signal card to view price history!
+        </Alert>
+      )}
+
       {/* Signal Grid */}
       <Grid container spacing={3}>
         {sortedSignals.map((signal) => (
           <Grid item xs={12} sm={6} md={4} lg={3} key={signal.symbol}>
-            <SignalCard signal={signal} />
+            <SignalCard 
+              signal={signal} 
+              chartData={chartData[signal.symbol] || []}
+              loadingChart={loadingCharts}
+            />
           </Grid>
         ))}
       </Grid>

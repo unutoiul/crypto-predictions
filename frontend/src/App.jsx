@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
-import { Box, Container, AppBar, Toolbar, Typography } from '@mui/material';
+import { Box, Container, AppBar, Toolbar, Typography, Tabs, Tab } from '@mui/material';
 import Dashboard from './components/Dashboard';
+import TrainingMonitor from './components/TrainingMonitor';
 import { WebSocketManager } from './services/api';
 
 // Create dark theme for crypto trading aesthetic
@@ -49,6 +50,7 @@ function App() {
   const [prices, setPrices] = useState({});
   const [connected, setConnected] = useState(false);
   const [wsManager] = useState(() => new WebSocketManager());
+  const [currentTab, setCurrentTab] = useState(0);
 
   useEffect(() => {
     // Setup WebSocket callbacks
@@ -87,6 +89,10 @@ function App() {
     };
   }, [wsManager]);
 
+  const handleTabChange = (event, newValue) => {
+    setCurrentTab(newValue);
+  };
+
   return (
     <ThemeProvider theme={darkTheme}>
       <CssBaseline />
@@ -117,16 +123,34 @@ function App() {
               </Typography>
             </Box>
           </Toolbar>
+          
+          {/* Navigation Tabs */}
+          <Tabs
+            value={currentTab}
+            onChange={handleTabChange}
+            sx={{
+              bgcolor: 'background.default',
+              '& .MuiTabs-indicator': {
+                bgcolor: 'primary.main',
+              },
+            }}
+          >
+            <Tab label="📊 Live Dashboard" />
+            <Tab label="🎓 Training Monitor" />
+          </Tabs>
         </AppBar>
 
         {/* Main Content */}
-        <Container maxWidth="xl" sx={{ mt: 4, mb: 4 }}>
-          <Dashboard
-            signals={signals}
-            btcMovement={btcMovement}
-            prices={prices}
-            connected={connected}
-          />
+        <Container maxWidth={false} sx={{ py: 10, px: 24 }}>
+          {currentTab === 0 && (
+            <Dashboard
+              signals={signals}
+              btcMovement={btcMovement}
+              prices={prices}
+              connected={connected}
+            />
+          )}
+          {currentTab === 1 && <TrainingMonitor />}
         </Container>
       </Box>
     </ThemeProvider>

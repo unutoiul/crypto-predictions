@@ -113,8 +113,11 @@ async def root():
     }
 
 
-@app.get("/api/status")
-async def get_status():
+@app.get("/api/coins")
+async def get_tracked_coins_endpoint():
+    """Return list of tracked altcoins via service layer."""
+    return {"coins": fetch_tracked_coins()}
+
     """Get system status and active coins"""
     btc_price = stream_manager.get_latest_price(BASE_SYMBOL) if stream_manager else None
     

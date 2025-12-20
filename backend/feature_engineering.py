@@ -93,39 +93,66 @@ class FeatureEngineer:
         return df
     
     def add_all_technical_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Add all technical indicators to dataframe"""
+        """Add essential technical indicators: RSI, 200-day MA, Bollinger Bands, Price Action"""
         logger.info(f"Adding technical indicators to {len(df)} rows")
         
-        # RSI
+        # RSI (14-period)
         df['rsi'] = self.calculate_rsi(df['close'], self.rsi_period)
+        logger.info("✓ RSI calculated")
         
-        # MACD
-        macd_dict = self.calculate_macd(df['close'])
-        df['macd'] = macd_dict['macd']
-        df['macd_signal'] = macd_dict['macd_signal']
-        df['macd_histogram'] = macd_dict['macd_histogram']
+        # 200-day Moving Average (critical support/resistance level)
+        df['ma_200'] = df['close'].rolling(window=200).mean()
+        logger.info("✓ 200-day MA calculated")
         
-        # Bollinger Bands
-        bb_dict = self.calculate_bollinger_bands(df['close'])
+        # Additional shorter MAs for price action context
+        df['ma_50'] = df['close'].rolling(window=50).mean()
+        df['ma_20'] = df['close'].rolling(window=20).mean()
+        
+        # Bollinger Bands (20-period, 2 std dev)
+        bb_dict = self.calculate_bollinger_bands(df['close'], period=20, std_dev=2)
         df['bb_upper'] = bb_dict['bb_upper']
         df['bb_middle'] = bb_dict['bb_middle']
         df['bb_lower'] = bb_dict['bb_lower']
         
-        # Moving Averages
-        ma_dict = self.calculate_moving_averages(df['close'])
-        for key, value in ma_dict.items():
-            df[key] = value
+        # Bollinger Band Width (volatility indicator)
+        df['bb_width'] = (df['bb_upper'] - df['bb_lower']) / df['bb_middle']
         
-        # Price changes and momentum
-        df = self.calculate_price_changes(df)
+        # Price position relative to Bollinger Bands
+        df['bb_position'] = (df['close'] - df['bb_lower']) / (df['bb_upper'] - df['bb_lower'])
+        logger.info("✓ Bollinger Bands calculated")
         
-        # Lagged features
-        df = self.calculate_lagged_features(df)
+        # Price Action Features
+        # 1. Percentage changes (momentum)
+        df['pct_change_1'] = df['close'].pct_change(1) * 100
+        df['pct_change_5'] = df['close'].pct_change(5) * 100
+        df['pct_change_10'] = df['close'].pct_change(10) * 100
+        df['pct_change_20'] = df['close'].pct_change(20) * 100
+        
+        # 2. Price momentum
+        df['momentum'] = df['close'] - df['close'].shift(10)
+        
+        # 3. Volatility (rolling standard deviation)
+        df['volatility'] = df['close'].rolling(window=20).std() / df['close'].rolling(window=20).mean()
+        
+        # 4. High-Low range
+        df['hl_range'] = (df['high'] - df['low']) / df['close']
+        
+        # 5. Position relative to range
+        df['close_position'] = (df['close'] - df['low']) / (df['high'] - df['low'])
+        
+        # 6. Volume change (price action confirmation)
+        df['volume_change'] = df['volume'].pct_change(1) * 100
+        
+        # 7. Price distance from 200-day MA (trend strength)
+        df['distance_from_ma200'] = ((df['close'] - df['ma_200']) / df['ma_200']) * 100
+        
+        logger.info("✓ Price Action features calculated")
         
         # Drop NaN values created by indicators
+        original_len = len(df)
         df = df.dropna()
         
-        logger.info(f"Features added. {len(df)} rows remaining after dropna")
+        logger.info(f"✓ Features added. {len(df)} rows remaining (dropped {original_len - len(df)} NaN rows)")
         return df
     
     def normalize_features(self, df: pd.DataFrame, feature_columns: List[str]) -> pd.DataFrame:

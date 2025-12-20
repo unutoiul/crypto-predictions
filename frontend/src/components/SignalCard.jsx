@@ -1,12 +1,19 @@
-import { Card, CardContent, Typography, Box, LinearProgress, Chip, Rating, Grow } from '@mui/material';
+import { Card, CardContent, Typography, Box, LinearProgress, Chip, Rating, Grow, IconButton, Collapse } from '@mui/material';
 import TrendingUpIcon from '@mui/icons-material/TrendingUp';
 import TrendingDownIcon from '@mui/icons-material/TrendingDown';
 import RemoveCircleIcon from '@mui/icons-material/RemoveCircle';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
+import InsertChartOutlinedIcon from '@mui/icons-material/InsertChartOutlined';
+import ShowChartIcon from '@mui/icons-material/ShowChart';
 import { useEffect, useState } from 'react';
+import Highcharts from 'highcharts/highstock';
+import HighchartsReact from 'highcharts-react-official';
+import TradingViewWidget from './TradingViewWidget';
 
-function SignalCard({ signal }) {
+function SignalCard({ signal, chartData = [], loadingChart = false }) {
   const [animate, setAnimate] = useState(false);
+  const [showChart, setShowChart] = useState(false);
+  const [useTradingView, setUseTradingView] = useState(false);
 
   // Trigger animation when signal updates
   useEffect(() => {
@@ -73,6 +80,83 @@ function SignalCard({ signal }) {
     return 'text.secondary';
   };
 
+  // Prepare chart data (convert OHLCV to candlestick format)
+  const prepareChartData = () => {
+    if (!chartData || chartData.length === 0) {
+      // Fallback to simple line
+      return [[Date.now(), signal.current_price]];
+    }
+
+    // Convert OHLCV to [timestamp, open, high, low, close] format
+    return chartData.map(candle => [
+      candle.timestamp,
+      candle.open,
+      candle.high,
+      candle.low,
+      candle.close
+    ]);
+  };
+
+  // Highcharts options for candlestick chart
+  const chartOptions = {
+    chart: {
+      type: 'candlestick',
+      backgroundColor: 'transparent',
+      height: 300,
+    },
+    title: {
+      text: `${signal.symbol} - Last 100 Candles (1min)`,
+      style: { color: '#fff', fontSize: '14px' },
+    },
+    xAxis: {
+      type: 'datetime',
+      labels: { 
+        style: { color: '#888' },
+        format: '{value:%H:%M}'
+      },
+    },
+    yAxis: {
+      title: { text: 'Price (USDT)', style: { color: '#fff' } },
+      labels: { style: { color: '#888' } },
+    },
+    tooltip: {
+      split: false,
+      formatter: function () {
+        return `<b>${signal.symbol}</b><br/>` +
+               `Time: ${Highcharts.dateFormat('%H:%M:%S', this.x)}<br/>` +
+               `Open: $${this.point.open?.toFixed(2) || 'N/A'}<br/>` +
+               `High: $${this.point.high?.toFixed(2) || 'N/A'}<br/>` +
+               `Low: $${this.point.low?.toFixed(2) || 'N/A'}<br/>` +
+               `Close: $${this.point.close?.toFixed(2) || 'N/A'}`;
+      },
+    },
+    plotOptions: {
+      candlestick: {
+        color: '#f44336',  // Red for down candles
+        upColor: '#4caf50', // Green for up candles
+        lineColor: '#f44336',
+        upLineColor: '#4caf50',
+      },
+    },
+    series: [
+      {
+        name: signal.symbol,
+        data: prepareChartData(),
+      },
+    ],
+    rangeSelector: {
+      enabled: false
+    },
+    navigator: {
+      enabled: false
+    },
+    scrollbar: {
+      enabled: false
+    },
+    credits: { enabled: false },
+    legend: { enabled: false },
+  };
+
   return (
     <Grow in={true} timeout={300}>
       <Card
@@ -89,20 +173,55 @@ function SignalCard({ signal }) {
       >
         <CardContent>
           {/* Header: Symbol and Price */}
-          <Box sx={{ mb: 2 }}>
-            <Typography variant="h6" component="div" gutterBottom>
-              {signal.symbol}
-            </Typography>
-            <Typography
-              variant="h5"
-              component="div"
-              sx={{
-                color: signal.expected_movement.startsWith('+') ? 'primary.main' : signal.expected_movement.startsWith('-') ? 'secondary.main' : 'text.primary',
-              }}
+          <Box sx={{ mb: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Box>
+              <Typography variant="h6" component="div" gutterBottom>
+                {signal.symbol}
+              </Typography>
+              <Typography
+                variant="h5"
+                component="div"
+                sx={{
+                  color: signal.expected_movement.startsWith('+') ? 'primary.main' : signal.expected_movement.startsWith('-') ? 'secondary.main' : 'text.primary',
+                }}
+              >
+                ${signal.current_price ? signal.current_price.toFixed(2) : 'N/A'}
+              </Typography>
+            </Box>
+            <IconButton 
+              onClick={() => setShowChart(!showChart)}
+              color={showChart ? 'primary' : 'default'}
+              size="small"
             >
-              ${signal.current_price ? signal.current_price.toFixed(2) : 'N/A'}
-            </Typography>
+              <ShowChartIcon />
+            </IconButton>
           </Box>
+
+          {/* Chart (Collapsible) */}
+          <Collapse in={showChart}>
+            <Box sx={{ mb: 2, mt: 2 }}>
+              {loadingChart ? (
+                <Typography variant="body2" color="text.secondary" align="center">
+                  Loading historical data...
+                </Typography>
+              ) : chartData.length === 0 ? (
+                <Typography variant="body2" color="text.secondary" align="center">
+                  No chart data available
+                </Typography>
+              ) : (
+                <>
+                  <Chip 
+                    label={`${chartData.length} candles`} 
+                    size="small" 
+                    sx={{ mb: 1 }}
+                    color="primary"
+                    variant="outlined"
+                  />
+                  <HighchartsReact highcharts={Highcharts} options={chartOptions} />
+                </>
+              )}
+            </Box>
+          </Collapse>
 
           {/* Probability Bars */}
           <Box sx={{ mb: 2 }}>
