@@ -22,13 +22,14 @@ function CorrelationHeatmap({ signals }) {
   const options = {
     chart: {
       type: 'heatmap',
-      backgroundColor: '#1a2332',
+      backgroundColor: '#ffffff',
       height: 400,
     },
     title: {
       text: 'BTC Correlation Matrix',
       style: {
-        color: '#fff',
+        color: '#212121',
+        fontWeight: '600',
       },
     },
     xAxis: {
@@ -36,7 +37,7 @@ function CorrelationHeatmap({ signals }) {
       title: null,
       labels: {
         style: {
-          color: '#fff',
+          color: '#616161',
         },
       },
     },
@@ -46,7 +47,7 @@ function CorrelationHeatmap({ signals }) {
       reversed: true,
       labels: {
         style: {
-          color: '#fff',
+          color: '#616161',
         },
       },
     },
@@ -54,9 +55,9 @@ function CorrelationHeatmap({ signals }) {
       min: -1,
       max: 1,
       stops: [
-        [0, '#f44336'], // Red for negative correlation
-        [0.5, '#ffffff'], // White for zero
-        [1, '#4caf50'], // Green for positive correlation
+        [0, '#d32f2f'], // Red for negative correlation
+        [0.5, '#f5f5f5'], // Light gray for zero
+        [1, '#2e7d32'], // Green for positive correlation
       ],
     },
     legend: {
@@ -67,7 +68,7 @@ function CorrelationHeatmap({ signals }) {
       y: 25,
       symbolHeight: 280,
       itemStyle: {
-        color: '#fff',
+        color: '#424242',
       },
     },
     tooltip: {

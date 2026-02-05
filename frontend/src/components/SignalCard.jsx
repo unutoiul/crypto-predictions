@@ -101,23 +101,25 @@ function SignalCard({ signal, chartData = [], loadingChart = false }) {
   const chartOptions = {
     chart: {
       type: 'candlestick',
-      backgroundColor: 'transparent',
+      backgroundColor: '#ffffff',
       height: 300,
     },
     title: {
       text: `${signal.symbol} - Last 100 Candles (1min)`,
-      style: { color: '#fff', fontSize: '14px' },
+      style: { color: '#212121', fontSize: '14px', fontWeight: '500' },
     },
     xAxis: {
       type: 'datetime',
       labels: { 
-        style: { color: '#888' },
+        style: { color: '#616161' },
         format: '{value:%H:%M}'
       },
+      gridLineColor: '#e0e0e0',
     },
     yAxis: {
-      title: { text: 'Price (USDT)', style: { color: '#fff' } },
-      labels: { style: { color: '#888' } },
+      title: { text: 'Price (USDT)', style: { color: '#424242' } },
+      labels: { style: { color: '#616161' } },
+      gridLineColor: '#e0e0e0',
     },
     tooltip: {
       split: false,
@@ -132,10 +134,10 @@ function SignalCard({ signal, chartData = [], loadingChart = false }) {
     },
     plotOptions: {
       candlestick: {
-        color: '#f44336',  // Red for down candles
-        upColor: '#4caf50', // Green for up candles
-        lineColor: '#f44336',
-        upLineColor: '#4caf50',
+        color: '#d32f2f',  // Red for down candles
+        upColor: '#2e7d32', // Green for up candles
+        lineColor: '#d32f2f',
+        upLineColor: '#2e7d32',
       },
     },
     series: [
@@ -241,9 +243,9 @@ function SignalCard({ signal, chartData = [], loadingChart = false }) {
                 sx={{
                   height: 8,
                   borderRadius: 4,
-                  bgcolor: 'rgba(76, 175, 80, 0.1)',
+                  bgcolor: 'rgba(46, 125, 50, 0.1)',
                   '& .MuiLinearProgress-bar': {
-                    bgcolor: '#4caf50',
+                    bgcolor: '#2e7d32',
                   },
                 }}
               />
@@ -265,9 +267,9 @@ function SignalCard({ signal, chartData = [], loadingChart = false }) {
                 sx={{
                   height: 8,
                   borderRadius: 4,
-                  bgcolor: 'rgba(244, 67, 54, 0.1)',
+                  bgcolor: 'rgba(211, 47, 47, 0.1)',
                   '& .MuiLinearProgress-bar': {
-                    bgcolor: '#f44336',
+                    bgcolor: '#d32f2f',
                   },
                 }}
               />

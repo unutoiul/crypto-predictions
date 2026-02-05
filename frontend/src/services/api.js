@@ -48,75 +48,34 @@ export class WebSocketManager {
   }
 
   connect() {
-    const wsUrl = `${WS_BASE_URL}/ws/signals`;
-    
-    this.ws = new WebSocket(wsUrl);
-    
-    this.ws.onopen = () => {
-      console.log('WebSocket connected');
-      this.callbacks.onConnect.forEach(cb => cb());
-    };
-    
-    this.ws.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        
-        if (data.type === 'signals') {
-          this.callbacks.onSignals.forEach(cb => cb(data));
-        } else if (data.type === 'prices') {
-          this.callbacks.onPrices.forEach(cb => cb(data));
-        } else if (data.type === 'connected') {
-          console.log('Connected to signal stream:', data.message);
-        }
-      } catch (error) {
-        console.error('Error parsing WebSocket message:', error);
-      }
-    };
-    
-    this.ws.onerror = (error) => {
-      console.error('WebSocket error:', error);
-    };
-    
-    this.ws.onclose = () => {
-      console.log('WebSocket disconnected');
-      this.callbacks.onDisconnect.forEach(cb => cb());
-      
-      // Attempt to reconnect after 5 seconds
-      setTimeout(() => {
-        console.log('Attempting to reconnect...');
-        this.connect();
-      }, 5000);
-    };
+    // WebSocket disabled - using REST API only
+    console.log('WebSocket connection disabled - using REST API');
+    return;
   }
 
   disconnect() {
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
-    }
+    // WebSocket disabled
+    return;
   }
 
   onSignals(callback) {
-    this.callbacks.onSignals.push(callback);
+    // WebSocket disabled
   }
 
   onPrices(callback) {
-    this.callbacks.onPrices.push(callback);
+    // WebSocket disabled
   }
 
   onConnect(callback) {
-    this.callbacks.onConnect.push(callback);
+    // WebSocket disabled
   }
 
   onDisconnect(callback) {
-    this.callbacks.onDisconnect.push(callback);
+    // WebSocket disabled
   }
 
-  // Send ping to keep connection alive
   sendPing() {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send('ping');
-    }
+    // WebSocket disabled
   }
 }
 

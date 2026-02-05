@@ -14,11 +14,11 @@ function PriceChart({ symbol, priceHistory, signals }) {
     .filter((sig) => sig.symbol === symbol)
     .map((sig) => {
       // Determine color based on fake breakout probability
-      let color = '#4caf50'; // Green - genuine
+      let color = '#2e7d32'; // Green - genuine
       if (sig.fake_breakout_probability > 0.5) {
-        color = '#f44336'; // Red - high fake probability
+        color = '#d32f2f'; // Red - high fake probability
       } else if (sig.fake_breakout_probability > 0.2) {
-        color = '#ff9800'; // Orange - medium fake probability
+        color = '#ed6c02'; // Orange - medium fake probability
       }
 
       const text =
@@ -46,14 +46,15 @@ function PriceChart({ symbol, priceHistory, signals }) {
   const options = {
     chart: {
       type: 'line',
-      backgroundColor: '#1a2332',
+      backgroundColor: '#ffffff',
       height: 400,
       zoomType: 'x',
     },
     title: {
       text: `${symbol} Price Chart`,
       style: {
-        color: '#fff',
+        color: '#212121',
+        fontWeight: '600',
       },
     },
     xAxis: {
@@ -61,27 +62,29 @@ function PriceChart({ symbol, priceHistory, signals }) {
       title: {
         text: 'Time',
         style: {
-          color: '#fff',
+          color: '#424242',
         },
       },
       labels: {
         style: {
-          color: '#fff',
+          color: '#616161',
         },
       },
+      gridLineColor: '#e0e0e0',
     },
     yAxis: {
       title: {
         text: 'Price (USDT)',
         style: {
-          color: '#fff',
+          color: '#424242',
         },
       },
       labels: {
         style: {
-          color: '#fff',
+          color: '#616161',
         },
       },
+      gridLineColor: '#e0e0e0',
     },
     tooltip: {
       shared: true,
@@ -105,7 +108,7 @@ function PriceChart({ symbol, priceHistory, signals }) {
       {
         name: symbol,
         data: chartData,
-        color: '#4caf50',
+        color: '#2e7d32',
       },
     ],
     credits: {
@@ -113,7 +116,7 @@ function PriceChart({ symbol, priceHistory, signals }) {
     },
     legend: {
       itemStyle: {
-        color: '#fff',
+        color: '#424242',
       },
     },
   };

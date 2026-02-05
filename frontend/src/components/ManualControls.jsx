@@ -1,12 +1,7 @@
 import React from 'react';
-import { Card, CardContent, Grid, FormControl, InputLabel, Select, MenuItem, Checkbox, ListItemText, TextField, Button, Typography, LocalizationProvider, DatePicker } from '@mui/material';
-import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
+import { Box, Grid, FormControl, InputLabel, Select, MenuItem, Checkbox, ListItemText, TextField, Button, Typography } from '@mui/material';
 
 function ManualControls({
-  startDate,
-  setStartDate,
-  endDate,
-  setEndDate,
   selectedCoins,
   setSelectedCoins,
   coinOptions,
@@ -18,9 +13,8 @@ function ManualControls({
   trainStatus,
 }) {
   return (
-    <Card elevation={3} sx={{ mb: 3, p: 2 }}>
-      <CardContent>
-        <Grid container spacing={2} alignItems="center">
+    <Box sx={{ p: 1 }}>
+      <Grid container spacing={2} alignItems="center">
           {/* Coin selection */}
           <Grid item xs={12} md={3}>
             <FormControl fullWidth size="small">
@@ -54,28 +48,6 @@ function ManualControls({
               inputProps={{ min: 1 }}
             />
           </Grid>
-          {/* Start Date */}
-          <Grid item xs={12} md={3}>
-            <LocalizationProvider dateAdapter={AdapterDateFns}>
-              <DatePicker
-                label="Start Date"
-                value={startDate}
-                onChange={newValue => setStartDate(newValue)}
-                renderInput={params => <TextField {...params} size="small" fullWidth />}
-              />
-            </LocalizationProvider>
-          </Grid>
-          {/* End Date */}
-          <Grid item xs={12} md={3}>
-            <LocalizationProvider dateAdapter={AdapterDateFns}>
-              <DatePicker
-                label="End Date"
-                value={endDate}
-                onChange={newValue => setEndDate(newValue)}
-                renderInput={params => <TextField {...params} size="small" fullWidth />}
-              />
-            </LocalizationProvider>
-          </Grid>
           {/* Download Button */}
           <Grid item xs={12} md={3}>
             <Button variant="contained" color="primary" onClick={handleDownload} fullWidth>Download Data</Button>
@@ -86,9 +58,8 @@ function ManualControls({
             <Button variant="contained" color="secondary" onClick={handleTrain} fullWidth>Train Model</Button>
             <Typography variant="caption" display="block" sx={{ mt: 0.5 }}>{trainStatus}</Typography>
           </Grid>
-        </Grid>
-      </CardContent>
-    </Card>
+      </Grid>
+    </Box>
   );
 }
 

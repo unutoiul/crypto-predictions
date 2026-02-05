@@ -23,96 +23,97 @@ function Dashboard({ signals, btcMovement, prices, connected }) {
   const [sortBy, setSortBy] = useState('symbol'); // 'symbol', 'probability', 'confidence'
   const [filterConfidence, setFilterConfidence] = useState('all'); // 'all', 'high', 'medium', 'low'
   const [chartData, setChartData] = useState({}); // Historical OHLCV chart data
-  const [loadingCharts, setLoadingCharts] = useState(true);
+  const [loadingCharts, setLoadingCharts] = useState(false);
 
+  // Live data fetching disabled
   // Fetch historical chart data on mount
-  useEffect(() => {
-    const fetchHistoricalData = async () => {
-      console.log('Fetching historical chart data...');
-      setLoadingCharts(true);
-      
-      // Get all unique symbols from signals
-      const symbols = Array.from(new Set([
-        'BTC',
-        ...signals.map(s => s.symbol),
-        'ETH', 'BNB', 'XRP', 'ADA', 'SOL', 'DOGE', 'AVAX', 'MATIC' // Default coins
-      ]));
-      
-      const data = await chartDataService.getMultipleCharts(symbols, 100);
-      setChartData(data);
-      setLoadingCharts(false);
-      
-      console.log(`Loaded historical data for ${Object.keys(data).length} symbols`);
-    };
-    
-    fetchHistoricalData();
-  }, []); // Run once on mount
+  // useEffect(() => {
+  //   const fetchHistoricalData = async () => {
+  //     console.log('Fetching historical chart data...');
+  //     setLoadingCharts(true);
+  //     
+  //     // Get all unique symbols from signals
+  //     const symbols = Array.from(new Set([
+  //       'BTC',
+  //       ...signals.map(s => s.symbol),
+  //       'ETH', 'BNB', 'XRP', 'ADA', 'SOL', 'DOGE', 'AVAX', 'MATIC' // Default coins
+  //     ]));
+  //     
+  //     const data = await chartDataService.getMultipleCharts(symbols, 100);
+  //     setChartData(data);
+  //     setLoadingCharts(false);
+  //     
+  //     console.log(`Loaded historical data for ${Object.keys(data).length} symbols`);
+  //   };
+  //   
+  //   fetchHistoricalData();
+  // }, []); // Run once on mount
 
   // Merge live price updates with historical data
-  useEffect(() => {
-    if (prices && Object.keys(prices).length > 0) {
-      setChartData(prev => {
-        const updated = { ...prev };
-        
-        Object.keys(prices).forEach(symbol => {
-          if (!updated[symbol]) {
-            // Initialize if we don't have historical data yet
-            updated[symbol] = [];
-          }
-          
-          // Create new candle from live price
-          const timestamp = Date.now();
-          const price = prices[symbol];
-          
-          const lastCandle = updated[symbol][updated[symbol].length - 1];
-          
-          // If this is a new minute, create new candle; otherwise update last candle
-          if (lastCandle) {
-            const lastTime = lastCandle.timestamp;
-            const currentMinute = Math.floor(timestamp / 60000) * 60000;
-            const lastMinute = Math.floor(lastTime / 60000) * 60000;
-            
-            if (currentMinute > lastMinute) {
-              // New candle
-              updated[symbol] = [
-                ...updated[symbol],
-                {
-                  timestamp: currentMinute,
-                  open: price,
-                  high: price,
-                  low: price,
-                  close: price,
-                  volume: 0
-                }
-              ].slice(-100); // Keep last 100
-            } else {
-              // Update existing candle
-              updated[symbol] = [...updated[symbol]];
-              const idx = updated[symbol].length - 1;
-              updated[symbol][idx] = {
-                ...updated[symbol][idx],
-                high: Math.max(updated[symbol][idx].high, price),
-                low: Math.min(updated[symbol][idx].low, price),
-                close: price
-              };
-            }
-          } else {
-            // First candle
-            updated[symbol] = [{
-              timestamp: Math.floor(timestamp / 60000) * 60000,
-              open: price,
-              high: price,
-              low: price,
-              close: price,
-              volume: 0
-            }];
-          }
-        });
-        
-        return updated;
-      });
-    }
-  }, [prices]);
+  // useEffect(() => {
+  //   if (prices && Object.keys(prices).length > 0) {
+  //     setChartData(prev => {
+  //       const updated = { ...prev };
+  //       
+  //       Object.keys(prices).forEach(symbol => {
+  //         if (!updated[symbol]) {
+  //           // Initialize if we don't have historical data yet
+  //           updated[symbol] = [];
+  //         }
+  //         
+  //         // Create new candle from live price
+  //         const timestamp = Date.now();
+  //         const price = prices[symbol];
+  //         
+  //         const lastCandle = updated[symbol][updated[symbol].length - 1];
+  //         
+  //         // If this is a new minute, create new candle; otherwise update last candle
+  //         if (lastCandle) {
+  //           const lastTime = lastCandle.timestamp;
+  //           const currentMinute = Math.floor(timestamp / 60000) * 60000;
+  //           const lastMinute = Math.floor(lastTime / 60000) * 60000;
+  //           
+  //           if (currentMinute > lastMinute) {
+  //             // New candle
+  //             updated[symbol] = [
+  //               ...updated[symbol],
+  //               {
+  //                 timestamp: currentMinute,
+  //                 open: price,
+  //                 high: price,
+  //                 low: price,
+  //                 close: price,
+  //                 volume: 0
+  //               }
+  //             ].slice(-100); // Keep last 100
+  //           } else {
+  //             // Update existing candle
+  //             updated[symbol] = [...updated[symbol]];
+  //             const idx = updated[symbol].length - 1;
+  //             updated[symbol][idx] = {
+  //               ...updated[symbol][idx],
+  //               high: Math.max(updated[symbol][idx].high, price),
+  //               low: Math.min(updated[symbol][idx].low, price),
+  //               close: price
+  //             };
+  //           }
+  //         } else {
+  //           // First candle
+  //           updated[symbol] = [{
+  //             timestamp: Math.floor(timestamp / 60000) * 60000,
+  //             open: price,
+  //             high: price,
+  //             low: price,
+  //             close: price,
+  //             volume: 0
+  //           }];
+  //         }
+  //       });
+  //       
+  //       return updated;
+  //     });
+  //   }
+  // }, [prices]);
 
   // Filter signals based on confidence
   const filteredSignals = signals.filter((signal) => {
