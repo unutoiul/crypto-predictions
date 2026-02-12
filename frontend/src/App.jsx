@@ -72,6 +72,30 @@ const lightTheme = createTheme({
   },
 });
 
+const tabPaths = ['/', '/download', '/training'];
+
+const normalizePath = (path) => {
+  if (path.length > 1 && path.endsWith('/')) {
+    return path.slice(0, -1);
+  }
+  return path;
+};
+
+const getTabIndexFromPath = () => {
+  const path = normalizePath(window.location.pathname);
+  const index = tabPaths.indexOf(path);
+  return index >= 0 ? index : 0;
+};
+
+const updateTabPath = (index, replace = false) => {
+  const path = tabPaths[index] || tabPaths[0];
+  if (replace) {
+    window.history.replaceState(null, '', path);
+  } else {
+    window.history.pushState(null, '', path);
+  }
+};
+
 function App() {
   const [signals, setSignals] = useState([]);
   const [btcMovement, setBtcMovement] = useState(null);
@@ -79,7 +103,7 @@ function App() {
   const [connected, setConnected] = useState(false);
   // WebSocket disabled - not needed for pairs monitor
   // const [wsManager] = useState(() => new WebSocketManager());
-  const [currentTab, setCurrentTab] = useState(0);
+  const [currentTab, setCurrentTab] = useState(() => getTabIndexFromPath());
   const [activityLogs, setActivityLogs] = useState([]);
   const [logOpen, setLogOpen] = useState(false);
 
@@ -121,7 +145,19 @@ function App() {
     // };
   }, []);
 
+  useEffect(() => {
+    const handlePopState = () => {
+      setCurrentTab(getTabIndexFromPath());
+    };
+    window.addEventListener('popstate', handlePopState);
+    if (normalizePath(window.location.pathname) !== tabPaths[currentTab]) {
+      updateTabPath(currentTab, true);
+    }
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   const handleTabChange = (event, newValue) => {
+    updateTabPath(newValue);
     setCurrentTab(newValue);
   };
 

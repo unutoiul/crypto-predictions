@@ -24,18 +24,85 @@ function PairsMonitor({ children, onAddLog }) {
   const [interval, setInterval] = useState('1m');
   const [downloadCount, setDownloadCount] = useState(0);
   const today = new Date();
-  const lastYear = new Date();
-  lastYear.setFullYear(today.getFullYear() - 1);
-  const [startDate, setStartDate] = useState(lastYear.toISOString().slice(0, 10));
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  const [startDate, setStartDate] = useState(yesterday.toISOString().slice(0, 10));
   const [endDate, setEndDate] = useState(today.toISOString().slice(0, 10));
   const [showAllPairs, setShowAllPairs] = useState(false);
 
-  const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+  const API_BASE = import.meta.env.VITE_API_URL;
 
   const addLog = (message, type = 'info') => {
     if (onAddLog) {
       onAddLog(message, type);
     }
+  };
+
+  const downloadWithStream = (symbol) => new Promise((resolve, reject) => {
+    const params = new URLSearchParams({
+      interval,
+      start_date: startDate,
+      end_date: endDate
+    });
+    const url = `${API_BASE}/api/data/download/stream/${symbol}?${params.toString()}`;
+    const source = new EventSource(url);
+
+    source.addEventListener('log', (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        addLog(payload.message, payload.type);
+      } catch (e) {
+        addLog(event.data, 'info');
+      }
+    });
+
+    source.addEventListener('done', (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        source.close();
+        resolve(payload);
+      } catch (e) {
+        source.close();
+        reject(new Error('Failed to parse completion response'));
+      }
+    });
+
+    source.addEventListener('failed', (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        source.close();
+        reject(new Error(payload.message || 'Download failed'));
+      } catch (e) {
+        source.close();
+        reject(new Error('Download failed'));
+      }
+    });
+
+    source.onerror = () => {
+      source.close();
+      reject(new Error('Connection lost while streaming download logs'));
+    };
+  });
+
+  const intervalMinutesMap = {
+    '1m': 1,
+    '5m': 5,
+    '15m': 15,
+  };
+
+  const getIntervalMinutes = (tf) => intervalMinutesMap[tf];
+
+  const estimateCandles = (start, end, tf) => {
+    if (!start || !end) {
+      return 0;
+    }
+    const startMs = new Date(start + 'T00:00:00Z').getTime();
+    const endMs = new Date(end + 'T23:59:59Z').getTime();
+    if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs < startMs) {
+      return 0;
+    }
+    const intervalMs = getIntervalMinutes(tf) * 60 * 1000;
+    return Math.max(1, Math.floor((endMs - startMs) / intervalMs) + 1);
   };
 
   const fetchHighVolumePairs = async (limit = 20) => {
@@ -47,8 +114,8 @@ function PairsMonitor({ children, onAddLog }) {
         throw new Error(`HTTP error! status: ${response.status}`);
       }
       const data = await response.json();
-      setHighVolumePairs(data.pairs || []);
-      addLog('✅ Loaded ' + (data.pairs?.length || 0) + ' coins by volume', 'success');
+      setHighVolumePairs(data.pairs);
+      addLog('✅ Loaded ' + data.pairs.length + ' coins by volume', 'success');
     } catch (error) {
       console.error('Error fetching high volume pairs:', error);
       setHighVolumePairs([]);
@@ -68,20 +135,43 @@ function PairsMonitor({ children, onAddLog }) {
       return;
     }
     setDownloadLoading(true);
+    const estimatedPerPair = estimateCandles(startDate, endDate, interval);
+    const estimatedTotal = estimatedPerPair * selectedPairs.length;
     addLog('📥 Starting download for ' + selectedPairs.length + ' pairs (' + interval + ' timeframe)...', 'info');
+    if (estimatedPerPair > 0) {
+      addLog(`📊 Estimated candles per pair: ~${estimatedPerPair.toLocaleString()} (total ~${estimatedTotal.toLocaleString()})`, 'info');
+    }
     try {
       const results = [];
-      for (const symbol of selectedPairs) {
-        addLog('Downloading ' + symbol + '/USDT (' + startDate + ' to ' + endDate + ')...', 'info');
-        const response = await fetch(
-          API_BASE + '/api/data/download/' + symbol + 
-          '?interval=' + interval + 
-          '&start_date=' + startDate +
-          '&end_date=' + endDate
-        );
-        const data = await response.json();
-        results.push({ symbol: data.symbol, count: data.count, interval: data.interval });
-        addLog('✅ ' + symbol + ': ' + data.count + ' candles (' + data.start_date + ' to ' + data.end_date + ')', 'success');
+      for (let index = 0; index < selectedPairs.length; index += 1) {
+        const symbol = selectedPairs[index];
+        const progress = `${index + 1}/${selectedPairs.length}`;
+        const remainingPairs = selectedPairs.length - (index + 1);
+        const remainingEstimated = estimatedPerPair > 0 ? estimatedPerPair * remainingPairs : null;
+        addLog(`⏳ (${progress}) Downloading ${symbol}/USDT (${startDate} to ${endDate})...`, 'info');
+        let data;
+        try {
+          data = await downloadWithStream(symbol);
+        } catch (error) {
+          throw new Error(`Failed for ${symbol}: ${error.message}`);
+        }
+        const count = data.count;
+        const startLabel = data.start_date;
+        const endLabel = data.end_date;
+        results.push({ symbol: data.symbol, count, interval: data.interval });
+        const perPairRemaining = estimatedPerPair > 0 ? Math.max(estimatedPerPair - count, 0) : null;
+        const remainingLabel = remainingEstimated !== null ? ` | est remaining all pairs: ~${remainingEstimated.toLocaleString()}` : '';
+        const perPairLabel = perPairRemaining !== null ? ` | est remaining for ${symbol}: ~${perPairRemaining.toLocaleString()}` : '';
+        addLog(`✅ (${progress}) ${symbol}: ${count} candles (${startLabel} to ${endLabel})${perPairLabel}${remainingLabel}`, count > 0 ? 'success' : 'warning');
+        if (data.saved_to) {
+          addLog(`💾 Saved to ${data.saved_to}`, 'info');
+        }
+        if (typeof data.saved_to_exists === 'boolean') {
+          addLog(`📄 File exists on server: ${data.saved_to_exists ? 'yes' : 'no'}`, data.saved_to_exists ? 'success' : 'warning');
+        }
+        if (data.data_dir) {
+          addLog(`📂 Server data dir: ${data.data_dir}`, 'info');
+        }
       }
       addLog('🎉 All downloads completed! Total: ' + results.length + ' pairs', 'success');
       setDownloadCount(prev => prev + 1);
@@ -97,18 +187,9 @@ function PairsMonitor({ children, onAddLog }) {
     setSelectedPairs(prev => prev.includes(symbol) ? prev.filter(s => s !== symbol) : [...prev, symbol]);
   };
 
-  const clearSelection = () => {
-    setSelectedPairs([]);
-    addLog('Cleared selection', 'info');
-  };
-
   useEffect(() => {
-    fetchHighVolumePairs(showAllPairs ? 100 : 20);
-    addLog('PairsMonitor initialized', 'info');
-  }, []);
-
-  useEffect(() => {
-    fetchHighVolumePairs(showAllPairs ? 100 : 20);
+    const limit = showAllPairs ? 100 : 20;
+    fetchHighVolumePairs(limit);
   }, [showAllPairs]);
 
   return (
@@ -140,7 +221,7 @@ function PairsMonitor({ children, onAddLog }) {
                       label={
                         <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', py: 0.5 }}>
                           <Typography variant="body2" fontWeight="bold">{pair.symbol}/USDT</Typography>
-                          <Typography variant="caption" color="text.secondary">${pair.price?.toFixed(2)} ({pair.price_change_percent_24h > 0 ? '+' : ''}{pair.price_change_percent_24h?.toFixed(2)}%)</Typography>
+                          <Typography variant="caption" color="text.secondary">${pair.price.toFixed(2)} ({pair.price_change_percent_24h > 0 ? '+' : ''}{pair.price_change_percent_24h.toFixed(2)}%)</Typography>
                         </Box>
                       }
                       onClick={() => { togglePairSelection(pair.symbol); addLog((selectedPairs.includes(pair.symbol) ? 'Deselected' : 'Selected') + ' ' + pair.symbol + '/USDT', 'info'); }}

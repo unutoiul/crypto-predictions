@@ -53,10 +53,6 @@ function DownloadedData({ onAddLog, refreshTrigger }) {
     }
   };
 
-  useEffect(() => {
-    fetchFiles();
-  }, []);
-
   // Refresh when refreshTrigger changes
   useEffect(() => {
     if (refreshTrigger > 0) {
