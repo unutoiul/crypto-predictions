@@ -1,6 +1,7 @@
 /** Small pieces that display one value. */
 import { Box, Paper, Typography } from '@mui/material';
 import { pct, signColor } from '../../utils/format';
+import HelpLabel from './HelpLabel';
 
 /** Signed percentage in the theme's up / down colour. */
 export function Delta({ value, digits = 1 }) {
@@ -16,7 +17,7 @@ export function StatTile({ label, value, note }) {
   return (
     <Paper variant="outlined" sx={{ p: 1.5, height: '100%' }}>
       <Typography variant="caption" color="text.secondary" component="div">
-        {label}
+        <HelpLabel label={label} />
       </Typography>
       <Typography sx={{ fontSize: 22, fontWeight: 600, lineHeight: 1.3 }}>{value}</Typography>
       {note && (

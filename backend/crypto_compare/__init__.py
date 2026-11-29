@@ -21,4 +21,4 @@ cli             command line interface (``python -m crypto_compare``)
 Nothing in this package is trading advice. All results are hypothetical.
 """
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"

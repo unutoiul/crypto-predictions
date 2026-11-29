@@ -32,16 +32,17 @@ npm run dev                                 # web app on http://localhost:3000
 
 ## Using the web app
 
-The tabs follow the workflow from left to right.
+The app opens on **Data Download**. The numbered tabs follow the workflow from left to right, and you can jump directly to any step.
 
 | Tab | What it does |
 |---|---|
 | **Data Download** | *Research Data Sets* fetches one-minute bars for the six market regimes of the paper from the Binance public data archive (about 90 MB, a couple of minutes). Below it, *Market Universe* ranks every coin trading against USDT by 24-hour trade count (the paper's liquidity measure), measures how each one lines up with BTC and ETH over the latest ~1,000 minutes (same minute, one minute later), and saves the candles of the coins you tick as CSV. |
 | **Lag Analysis** | For a regime: cross-correlation of each coin with Bitcoin at lags of −5 to +5 minutes, Granger causality tests in both directions, and each coin's response to a Bitcoin shock. Shows which coins react at once and which react late. |
-| **Training & Backtest** | Trains the entry and hold models on the first weeks of a regime, picks the thresholds, and tests the frozen strategy on the final week. Reports the result under the paper's assumptions and under realistic fills, overfitting statistics, control experiments and alternative exit rules. Each run also produces a standalone HTML report and CSV files. |
+| **Training** | Starts a run: trains the entry and hold models on the first weeks of a regime (or fold by fold over a date range), picks the thresholds, and tests the frozen strategy on the final week. Then shows what the models learned: how well they rank minutes (AUC), how often their picks come true, how well calibrated and how confident they are, how much they lean on Bitcoin, how they score with an input removed, and whether the result carries over from the training period to the test week. |
+| **Backtest** | What trading on a run's models would have returned over the test week: every regime side by side, the portfolio under the paper's assumptions and under realistic fills, each coin, the threshold search with its overfitting checks, the execution scenarios, alternative exit rules and the control experiments. Each run also has a standalone HTML report and CSV files. |
 | **Live Dashboard** | Reads the saved models against the latest closed one-minute bars from Binance and shows what the strategy would do for the minute starting now. Paper signals only. |
 
-First use: open **Data Download**, press *Download missing*, then go to **Training & Backtest**, select a regime and press *Start*. One regime takes under a minute; all six take about five.
+For your first run, download a market period under **Research Data Sets**. Use **Lag Analysis** if you want to see which coins followed Bitcoin. In **Training**, select that period under *Market regimes* and press *Start*. When the run finishes, **Training** shows what the models learned and **Backtest** what trading on them would have returned; open **Live Dashboard** to read the saved model’s signals.
 
 ## What the first full run found
 
@@ -147,11 +148,11 @@ backend/
   reports/                runs and reports (not in git)
 frontend/
   src/App.jsx             tabs and connection indicator
-  src/pages/              one file per tab: LiveDashboard, DataDownload, LagAnalysis, TrainingBacktest
-  src/components/         common/ (shared building blocks), dashboard/, data/, analysis/, training/
+  src/pages/              one file per tab: DataDownload, LagAnalysis, Training, Backtest, LiveDashboard
+  src/components/         common/ (shared building blocks), dashboard/, data/, analysis/, training/, backtest/
   src/theme/              colors.js, theme.js (MUI), charts.js (Highcharts), heat.js, typography.js
   src/services/api.js     the only API client
-  src/hooks/, src/utils/  background-job polling; number and date formatting
+  src/hooks/, src/utils/  background-job polling, the saved runs shared by Training and Backtest; formatting, labels
   scripts/check-colors.mjs  enforces the colour rule below
 documentation/            the blueprint and the paper
 ```

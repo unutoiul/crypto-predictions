@@ -19,6 +19,7 @@ import api from '../services/api';
 import { useJob, findActiveJob } from '../hooks/useJob';
 import { coinColors } from '../theme/charts';
 import { intFmt, num, pValue } from '../utils/format';
+import { explain } from '../utils/termHelp';
 import DataTable from '../components/common/DataTable';
 import JobProgress from '../components/common/JobProgress';
 import PageHeader from '../components/common/PageHeader';
@@ -26,12 +27,26 @@ import SectionCard from '../components/common/SectionCard';
 import { Swatch } from '../components/common/values';
 import XcorrTable from '../components/analysis/XcorrTable';
 import ImpulseChart from '../components/analysis/ImpulseChart';
+import CorrelationExplorer from '../components/analysis/CorrelationExplorer';
 
 const KIND = {
   lagged: { label: 'Reacts late', color: 'warning' },
   immediate: { label: 'Reacts at once', color: 'default' },
   mixed: { label: 'Mixed', color: 'default' },
 };
+
+function predictionColumns(from, to) {
+  const source = from === 'coin' ? 'the coin' : from;
+  const target = to === 'coin' ? 'the coin' : to;
+  return [
+    { label: `${from === 'coin' ? 'Coin' : from} → ${to} (F)`, align: 'right', help: explain(
+      `Checks whether adding ${source}’s last move helps predict ${target}’s next move.`,
+      'In the same test, an F score of 10 shows more improvement than a score of 1.') },
+    { label: `p (${from} → ${to})`, align: 'right', help: explain(
+      `How surprising this result would be if ${source}’s past moves gave no extra clue about ${target}.`,
+      'A value of 0.01 means a result this strong or stronger would occur about 1 time in 100 under that assumption.') },
+  ];
+}
 
 function LagAnalysis({ onAddLog }) {
   const [regimes, setRegimes] = useState([]);
@@ -97,8 +112,8 @@ function LagAnalysis({ onAddLog }) {
   return (
     <>
       <PageHeader title="Lag Analysis">
-        Does an altcoin react to Bitcoin in the same minute, or a minute later? Cross-correlation, Granger causality
-        and impulse responses on one-minute returns.
+        Choose a downloaded market period and select <strong>Run analysis</strong> to see which coins tended to move
+        after Bitcoin. This step is optional. You can go straight to <strong>Training</strong> with your downloaded data.
       </PageHeader>
 
       <SectionCard>
@@ -168,8 +183,8 @@ function LagAnalysis({ onAddLog }) {
           <SectionCard title="Per coin">
             <DataTable
               columns={[
-                'Coin', 'Responsiveness (ISI)', 'Strongest lag', `${stats.leader} → coin (F)`, `p (${stats.leader} → coin)`,
-                `Coin → ${stats.leader} (F)`, `p (coin → ${stats.leader})`, 'Own-lag autocorr.', 'Est. half-spread (bps)',
+                'Coin', 'Responsiveness (ISI)', 'Strongest lag', ...predictionColumns(stats.leader, 'coin'),
+                ...predictionColumns('coin', stats.leader), 'Own-lag autocorr.', 'Est. half-spread (bps)',
                 'Minutes with no trade',
               ]}
             >
@@ -221,6 +236,8 @@ function LagAnalysis({ onAddLog }) {
           )}
         </>
       )}
+
+      <CorrelationExplorer onAddLog={onAddLog} />
     </>
   );
 }

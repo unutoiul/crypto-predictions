@@ -1,15 +1,7 @@
 /** Pieces shared by the single-regime and walk-forward result views. */
-import { Alert, Box, Typography } from '@mui/material';
+import { Alert, Box, Grid, Typography } from '@mui/material';
 import { STATUS } from '../../utils/status';
-
-export function SectionTitle({ title, note }) {
-  return (
-    <Box sx={{ mt: 3, mb: 1 }}>
-      <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>{title}</Typography>
-      {note && <Typography variant="body2" color="text.secondary">{note}</Typography>}
-    </Box>
-  );
-}
+import { StatTile } from '../common/values';
 
 /** The plain-language assessment of a result. */
 export function Verdict({ assessment }) {
@@ -24,5 +16,16 @@ export function Verdict({ assessment }) {
         ))}
       </Box>
     </Alert>
+  );
+}
+
+/** A row of headline numbers. tiles: [{ label, value, note }]. */
+export function TileRow({ tiles }) {
+  return (
+    <Grid container spacing={1.5}>
+      {tiles.map((tile) => (
+        <Grid item xs={6} md={4} lg={12 / Math.min(tiles.length, 6)} key={tile.label}><StatTile {...tile} /></Grid>
+      ))}
+    </Grid>
   );
 }

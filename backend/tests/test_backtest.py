@@ -176,6 +176,38 @@ def test_equity_curves_end_at_the_reported_returns(experiment):
     assert base["portfolio"]["bh"]["total_return"] == pytest.approx(base["mean_bh_return"])
 
 
+def test_the_realistic_curve_is_the_account_behind_the_realistic_headline(experiment):
+    res = experiment["results"]["regimes"]["test"]
+    base, eq = res["baseline"], res["baseline"]["equity"]
+    realistic = next(s for s in base["execution"] if s["name"] == base["realistic_scenario"])["reoptimized"]
+    assert len(eq["portfolio"]["realistic"]) == len(eq["ts"])
+    assert eq["portfolio"]["realistic"][-1] == pytest.approx(realistic["mean_return"] * 100, abs=0.01)
+    assert eq["portfolio"]["realistic"][-1] == pytest.approx(res["assessment"]["realistic_return"] * 100, abs=0.01)
+    for sym in base["coins"]:
+        assert eq["series"][sym]["realistic"][-1] == pytest.approx(realistic["returns"][sym] * 100, abs=0.01)
+
+
+def test_model_diagnostics_describe_what_the_classifiers_learned(experiment):
+    res = experiment["results"]["regimes"]["test"]
+    entry = res["baseline"]["coins"]["LAGA"]["model"]["entry"]
+    # the planted lag sits in BTC's previous return, so that input carries the model
+    assert set(entry["importance"]) == {"leader_ret_1", "alt_ret_1"}
+    assert sum(entry["importance"].values()) == pytest.approx(1.0)
+    assert entry["importance"]["leader_ret_1"] > 0.8
+    cal = entry["calibration"]
+    assert len(cal["edges"]) == 21 and len(cal["count"]) == len(cal["positive_rate"]) == 20
+    assert sum(cal["count"]) == entry["n"]
+    hits = sum(n * rate for n, rate in zip(cal["count"], cal["positive_rate"]) if n)
+    assert hits == pytest.approx(entry["base_rate"] * entry["n"])
+    # a model that has learned something is right more often where it is more confident
+    filled = [rate for n, rate in zip(cal["count"], cal["positive_rate"]) if n]
+    assert filled[-1] > 0.7 > 0.3 > filled[0]
+    # controls keep the scores that are compared with the baseline, without the detail
+    control = res["controls"]["random_labels"]["model"]["LAGA"]["entry"]
+    assert set(control) == {"n", "accuracy", "precision", "base_rate", "predicted_rate", "auc"}
+    assert abs(control["auc"] - 0.5) < 0.1 < entry["auc"] - 0.5      # random labels teach nothing
+
+
 def test_assessment_and_paper_reference(experiment):
     res = experiment["results"]["regimes"]["test"]
     assert res["assessment"]["status"] in ("survives", "paper_only")
@@ -310,6 +342,8 @@ def test_walk_forward(store, tmp_path, cfg):
     assert wf["equity"]["portfolio"]["realistic"][-1] == pytest.approx(wf["mean_realistic_return"] * 100, abs=0.01)
     assert wf["assessment"]["status"] in ("survives", "paper_only") and len(wf["assessment"]["points"]) >= 3
     assert wf["positive_folds_realistic"] <= 4
+    # every fold keeps the scores of the models it trained
+    assert all(set(f["model"]) == {"LAGA", "LAGB"} and f["model"]["LAGA"]["entry"]["auc"] > 0.7 for f in wf["folds"])
     assert (tmp_path / "wf" / "report.html").exists() and (tmp_path / "wf" / "folds.csv").exists()
     assert "Walk-forward" in (tmp_path / "wf" / "report.html").read_text(encoding="utf-8")
     strict_json(tmp_path / "wf" / "results.json")

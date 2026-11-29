@@ -345,8 +345,18 @@ def _model_scores(runner: FoldRunner, sym: str, entry: float, hold: float) -> di
         model = runner.models[kind][sym][thr]
         proba = model.predict_proba(coin.features[rows])
         out[kind] = {**classification_scores(make_labels(coin.returns, thr)[rows], proba),
-                     "threshold": thr, "n_train": model.n_train, "train_positive_rate": model.positive_rate}
+                     "threshold": thr, "n_train": model.n_train, "train_positive_rate": model.positive_rate,
+                     "importance": model.importance()}
     return out
+
+
+_SCALAR_SCORES = ("n", "accuracy", "precision", "base_rate", "predicted_rate", "auc")
+
+
+def _scalar_scores(scores: dict[str, Any]) -> dict[str, Any]:
+    """Model scores without the per-bin and per-input detail, for variants that are only compared."""
+    return {sym: {kind: {key: values[key] for key in _SCALAR_SCORES} for kind, values in by_kind.items()}
+            for sym, by_kind in scores.items()}
 
 
 def _save_models(runner: FoldRunner, entry: float, hold: float, models_dir: Path, meta: dict) -> list[dict]:
@@ -460,7 +470,10 @@ def run_variant(
                 "mean_return": float(np.mean([realistic[s].total_return for s in small])),
             }
 
+    # ---- what the two classifiers of each coin know about the out-of-sample bars
+    scores = {s: _model_scores(runner, s, entry, hold) for s in small + refs}
     if not full:
+        summary["model"] = scores
         return summary, arrays
 
     # ---- per-coin detail
@@ -473,7 +486,7 @@ def run_variant(
             "bh": summarize(bh[s]),
             "is_lag_return": runner.sim(s, entry, hold, masks.select_mask, stage="select").total_return,
             "is_bh_return": runner.bh(s, masks.is_mask).total_return,
-            "model": _model_scores(runner, s, entry, hold),
+            "model": scores[s],
             "roll_half_spread_bps": coin.half_spread * 1e4,
             "oos_zero_trade_pct": float((coin.market.trades[oos] == 0).mean() * 100),
         }
@@ -499,11 +512,19 @@ def run_variant(
     }
 
     # ---- execution scenarios: how much of the result survives realistic fills?
+    realistic_name = cfg.get("realistic_scenario")
+    realistic_spec = _realistic_spec(cfg)
     scenarios = []
     for spec in cfg.get("execution_scenarios") or []:
         same = {s: runner.sim(s, entry, hold, oos, spec) for s in small + refs}
         _, re_best = runner.grid(small, masks.select_mask, spec)
         redo = {s: runner.sim(s, re_best["entry"], re_best["hold"], oos, spec) for s in small + refs}
+        if realistic_spec is not None and spec["name"] == realistic_spec["name"]:
+            # the same account as the headline "realistic" number, drawn next to the paper one
+            for s in small + refs:
+                summary["equity"]["series"][s]["realistic"] = _curve(redo[s].lr, idx)
+            summary["equity"]["portfolio"]["realistic"] = _curve(
+                np.log1p(portfolio_returns([redo[s] for s in small])), idx)
         scenarios.append({
             "name": spec["name"], "spec": spec,
             "half_spread_bps": {s: runner.execution(spec, s).half_spread * 1e4 for s in small + refs},
@@ -524,8 +545,6 @@ def run_variant(
     progress(0.85, "execution scenarios", variant)
 
     # ---- exit rules: is the hold model worth its complexity?
-    realistic_name = cfg.get("realistic_scenario")
-    realistic_spec = _realistic_spec(cfg)
     exits = []
     for spec in cfg.get("exits") or []:
         rule = ExitRule.from_dict(spec)
@@ -624,7 +643,7 @@ def run_regime(
             )
             keep = ("variant", "leader", "feature_set", "features", "best", "mean_is_return", "mean_oos_return",
                     "mean_bh_return", "oos_returns", "oos_trades", "dsr", "pbo", "fit_seconds")
-            summary = {k: summary[k] for k in keep}
+            summary = {**{k: summary[k] for k in keep}, "model": _scalar_scores(summary["model"])}
         except DataError as exc:
             summary = {"variant": control, "skipped": str(exc)}
             log(f"{name}: control {control} skipped - {exc}")
@@ -850,6 +869,7 @@ def run_walk_forward(
             "oos_rank_of_selected": summary["oos_rank_of_selected"],
             "realistic": summary.get("realistic"),
             "mean_realistic_return": (summary.get("realistic") or {}).get("mean_return"),
+            "model": summary["model"],
         })
         for sym in arrays["small"]:
             stitched_lag.setdefault(sym, []).append(arrays["lag"][sym])

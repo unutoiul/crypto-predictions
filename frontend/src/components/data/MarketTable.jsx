@@ -22,15 +22,19 @@ import SearchIcon from '@mui/icons-material/Search';
 import { heatCell, xcorrEdgesAbove } from '../../theme/heat';
 import { compact, intFmt, num, price, utcDateTime } from '../../utils/format';
 import { BOTTOM, TIERS, filterRows, isLate, sortRows } from '../../utils/market';
+import { explain } from '../../utils/termHelp';
+import HelpLabel from '../common/HelpLabel';
 import { HeatLegend, heatCellSx } from '../common/heatTable';
 import { Delta } from '../common/values';
 
 const LAG_FIELDS = [
-  { field: 'lag0', label: 'same min' },
-  { field: 'lag1', label: '+1 min' },
+  { field: 'lag0', label: 'same min', help: (leader) => explain(
+    `How closely this coin’s price moves matched ${leader}’s moves in the same minute.`,
+    `A score near +1 means the coin tended to rise when ${leader} rose and fall when it fell.`) },
+  { field: 'lag1', label: '+1 min', help: (leader) => explain(
+    `How closely this coin’s moves matched what ${leader} did one minute earlier.`,
+    `This compares ${leader}’s move at 10:00 with the coin’s move at 10:01.`) },
 ];
-const QUIET_HELP = 'Share of the measured minutes in which the coin did not trade. A late reaction in a coin that '
-  + 'rarely trades is mostly a stale price, not an opportunity.';
 const numeric = { fontVariantNumeric: 'tabular-nums' };
 
 /** Volume on a log scale, so the long tail of small coins stays readable next to the majors. */
@@ -108,10 +112,10 @@ function MarketTable({ rows, tiers, leaders, scan, selected, onSelect }) {
     { key: 'change', label: '24h', align: 'right' },
     { key: 'volume', label: '24h volume', align: 'right' },
     { key: 'trades', label: '24h trades', align: 'right' },
-    ...leaders.flatMap((leader) => LAG_FIELDS.map(({ field, label }) => (
-      { key: `${leader}:${field}`, group: leader, label, align: 'right' }))),
+    ...leaders.flatMap((leader) => LAG_FIELDS.map(({ field, label, help }) => (
+      { key: `${leader}:${field}`, group: leader, label, align: 'right', help: help(leader) }))),
     { label: 'Reaction', align: 'left' },
-    { key: 'quiet', label: 'Quiet min', align: 'right', help: QUIET_HELP },
+    { key: 'quiet', label: 'Quiet min', align: 'right' },
   ];
   const sortBy = (column) => setSort((current) => ({
     key: column.key,
@@ -156,8 +160,8 @@ function MarketTable({ rows, tiers, leaders, scan, selected, onSelect }) {
               </TableCell>
               {columns.map((column) => {
                 const text = column.group ? (
-                  <Box sx={{ lineHeight: 1.25 }}>
-                    <Typography variant="caption" color="text.secondary" component="div">{column.group}</Typography>
+                  <Box component="span" sx={{ lineHeight: 1.25 }}>
+                    <Typography variant="caption" color="text.secondary" component="span" display="block">{column.group}</Typography>
                     {column.label}
                   </Box>
                 ) : column.label;
@@ -170,7 +174,9 @@ function MarketTable({ rows, tiers, leaders, scan, selected, onSelect }) {
                 return (
                   <TableCell key={column.key || column.label} align={column.align}
                     sortDirection={sort.key === column.key ? sort.direction : false}>
-                    {column.help ? <Tooltip arrow title={column.help}><span>{head}</span></Tooltip> : head}
+                    <HelpLabel label={column.group ? `${column.group} ${column.label}` : column.label} help={column.help}>
+                      {head}
+                    </HelpLabel>
                   </TableCell>
                 );
               })}

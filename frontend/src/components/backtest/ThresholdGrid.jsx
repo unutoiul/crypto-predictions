@@ -1,6 +1,8 @@
 import { Box, Tooltip } from '@mui/material';
 import { SHARE_EDGES, heatCell } from '../../theme/heat';
 import { pct, thr } from '../../utils/format';
+import { explain } from '../../utils/termHelp';
+import HelpLabel from '../common/HelpLabel';
 import { HeatLegend, headCellSx, heatCellSx, heatTableStyle } from '../common/heatTable';
 
 const asPercent = (share) => `${Math.round(share * 100)}%`;
@@ -16,7 +18,11 @@ function ThresholdGrid({ table, best, valueKey = 'mean_return', showLegend = tru
       <table style={heatTableStyle}>
         <thead>
           <tr>
-            <Box component="th" sx={{ ...headCellSx, textAlign: 'left' }}>entry \ hold</Box>
+            <Box component="th" sx={{ ...headCellSx, textAlign: 'left' }}>
+              <HelpLabel label="Entry and hold targets" help={explain(
+                'Rows set the target price move for buying. Columns set the target for holding. Each cell shows the return for that pair.',
+                'A cell showing +2% means $100 grew to $102 with those settings.')}>entry \ hold</HelpLabel>
+            </Box>
             {holds.map((h) => (
               <Box component="th" key={h} sx={headCellSx}>
                 {thr(h)}

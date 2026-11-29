@@ -13,6 +13,8 @@ const negative = [0.18, 0.34, 0.5, 0.68, 0.84, 1.0].map((t) => mix(neutral, nega
 /** Bin edges for correlations, and for shares of the largest absolute value in a grid. */
 export const XCORR_EDGES = [0.02, 0.05, 0.1, 0.2, 0.4, 0.7];
 export const SHARE_EDGES = [0.02, 0.1, 0.25, 0.5, 0.75, 0.9];
+/** Bin edges for a classifier's AUC, counted from 0.5 (a coin flip). */
+export const AUC_EDGES = [0.01, 0.03, 0.05, 0.08, 0.11, 0.15];
 
 /** Correlation bins for a short sample: everything below the noise floor stays neutral. */
 export const xcorrEdgesAbove = (floor) => XCORR_EDGES.filter((edge) => edge >= (floor || 0));
@@ -30,10 +32,10 @@ export function heatCell(value, edges, scale = 1) {
 }
 
 /** Legend entries for a scale; `format` turns a bin edge into its label. */
-export function heatLegendSteps(edges, format = String) {
+export function heatLegendSteps(edges, format = String, negativeLabel = 'negative') {
   return [
     { background: neutral, label: `below ${format(edges[0])}` },
     ...edges.map((edge, i) => ({ background: positive[i], label: `${format(edge)}+` })),
-    { background: negative[2], label: 'negative' },
+    { background: negative[2], label: negativeLabel },
   ];
 }

@@ -1,7 +1,8 @@
 import { Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from '@mui/material';
+import HelpLabel from './HelpLabel';
 
 /**
- * Compact table. `columns` are labels, or { label, align }: by default the first column is
+ * Compact table. `columns` are labels, or { label, align, help }: by default the first column is
  * left-aligned and the others (numbers) right-aligned. Falsy entries are skipped.
  * `children` are the body rows. With `maxHeight` the table scrolls under a fixed header.
  */
@@ -15,7 +16,9 @@ function DataTable({ columns, children, maxHeight, nowrap = true }) {
         <TableHead>
           <TableRow>
             {heads.map((head) => (
-              <TableCell key={head.label} align={head.align || 'left'}>{head.label}</TableCell>
+              <TableCell key={head.label} align={head.align || 'left'}>
+                <HelpLabel label={head.label} help={head.help} />
+              </TableCell>
             ))}
           </TableRow>
         </TableHead>

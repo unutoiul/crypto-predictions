@@ -4,6 +4,7 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import api from '../../services/api';
 import { thr } from '../../utils/format';
 import { STATUS } from '../../utils/status';
+import { explain } from '../../utils/termHelp';
 import DataTable from '../common/DataTable';
 import { Delta } from '../common/values';
 
@@ -13,7 +14,7 @@ const COLUMNS = [
   'Lag, paper fills',
   'Lag, realistic fills',
   'Buy-and-hold',
-  'Actions',
+  { label: 'Actions', align: 'right', help: explain('Tools for this saved test.', 'Open the report to see the full results.') },
 ].map((column, i) => (typeof column === 'string' ? { label: column, align: i === 0 ? 'left' : 'right' } : column));
 
 /** The lines shown for a run: one per regime, or one for a walk-forward. */

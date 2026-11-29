@@ -88,8 +88,8 @@ function LiveDashboard({ connected, onOpenTraining }) {
   return (
     <>
       <PageHeader title="Live Dashboard">
-        What the trained models say about the minute that is starting now, from the latest closed one-minute bars on
-        Binance. Paper signals only: nothing here places orders.
+        Choose a saved run under <strong>Models from</strong>. Each coin shows what the model would do for the next minute
+        based on the latest prices from Binance. These are simulated signals.
       </PageHeader>
 
       {!connected && (
@@ -101,7 +101,7 @@ function LiveDashboard({ connected, onOpenTraining }) {
       {connected && noModels && (
         <Alert severity="info" sx={{ mb: 3 }}
           action={onOpenTraining && <Button color="inherit" size="small" onClick={onOpenTraining}>Open training</Button>}>
-          No trained models yet. Download the research data, then run a backtest in the Training &amp; Backtest tab; the
+          No trained models yet. Download the research data, then start a run in the Training tab; the
           models it saves are read here.
         </Alert>
       )}

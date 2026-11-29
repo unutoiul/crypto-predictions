@@ -1,39 +1,32 @@
 import { useState, useEffect } from 'react';
 import { ThemeProvider } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
-import { Box, Container, AppBar, Toolbar, Typography, Tabs, Tab, Tooltip } from '@mui/material';
-import SensorsIcon from '@mui/icons-material/Sensors';
-import DownloadIcon from '@mui/icons-material/Download';
-import QueryStatsIcon from '@mui/icons-material/QueryStats';
-import ModelTrainingIcon from '@mui/icons-material/ModelTraining';
+import { Box, Button, Container, AppBar, Toolbar, Typography, Tooltip } from '@mui/material';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import ShowChartIcon from '@mui/icons-material/ShowChart';
 import { theme } from './theme/theme';
 import LiveDashboard from './pages/LiveDashboard';
 import DataDownload from './pages/DataDownload';
 import LagAnalysis from './pages/LagAnalysis';
-import TrainingBacktest from './pages/TrainingBacktest';
+import Training from './pages/Training';
+import Backtest from './pages/Backtest';
 import ActivityLogPanel from './components/common/ActivityLogPanel';
+import WorkflowTabs, { tabId } from './components/common/WorkflowTabs';
+import { RunsProvider } from './hooks/useRuns';
 import api from './services/api';
 
-// One tab per stage of the workflow: watch, get data, analyse, train and test.
 const TABS = [
-  { path: '/', label: 'Live Dashboard', Icon: SensorsIcon },
-  { path: '/download', label: 'Data Download', Icon: DownloadIcon },
-  { path: '/analysis', label: 'Lag Analysis', Icon: QueryStatsIcon },
-  { path: '/training', label: 'Training & Backtest', Icon: ModelTrainingIcon },
+  { path: '/download', label: 'Data Download', shortLabel: 'Get data', Page: DataDownload },
+  { path: '/analysis', label: 'Lag Analysis', shortLabel: 'Study lag', Page: LagAnalysis },
+  { path: '/training', label: 'Training', shortLabel: 'Train', Page: Training },
+  { path: '/backtest', label: 'Backtest', shortLabel: 'Test', Page: Backtest },
+  { path: '/live', label: 'Live Dashboard', shortLabel: 'Live signals', Page: LiveDashboard },
 ];
 const HEALTH_INTERVAL_MS = 10000;
 
-const normalizePath = (path) => (path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path);
-
-const getTabIndexFromPath = () => {
-  const index = TABS.findIndex((tab) => tab.path === normalizePath(window.location.pathname));
-  return index >= 0 ? index : 0;
-};
-
-const updateTabPath = (index, replace = false) => {
-  const { path } = TABS[index] || TABS[0];
-  window.history[replace ? 'replaceState' : 'pushState'](null, '', path);
+const getTabFromPath = () => {
+  const path = window.location.pathname.replace(/\/$/, '');
+  return TABS.find((tab) => tab.path === path) || TABS[0];
 };
 
 /** Connection indicator: polls the backend's health endpoint. */
@@ -83,22 +76,32 @@ function ConnectionStatus({ connected, health }) {
 
 function App() {
   const { connected, health } = useBackendHealth();
-  const [currentTab, setCurrentTab] = useState(() => getTabIndexFromPath());
+  const [currentTab, setCurrentTab] = useState(getTabFromPath);
   const [activityLogs, setActivityLogs] = useState([]);
   const [logOpen, setLogOpen] = useState(false);
+  const nextTab = TABS[TABS.indexOf(currentTab) + 1];
+  const Page = currentTab.Page;
 
   useEffect(() => {
-    const handlePopState = () => setCurrentTab(getTabIndexFromPath());
-    window.addEventListener('popstate', handlePopState);
-    if (normalizePath(window.location.pathname) !== TABS[currentTab].path) {
-      updateTabPath(currentTab, true);
-    }
-    return () => window.removeEventListener('popstate', handlePopState);
+    const syncTab = () => {
+      const tab = getTabFromPath();
+      const { pathname, search, hash } = window.location;
+      if (pathname !== tab.path) {
+        window.history.replaceState(window.history.state, '', tab.path + search + hash);
+      }
+      setCurrentTab(tab);
+    };
+    syncTab();
+    window.addEventListener('popstate', syncTab);
+    return () => window.removeEventListener('popstate', syncTab);
   }, []);
 
-  const openTab = (index) => {
-    updateTabPath(index);
-    setCurrentTab(index);
+  const openTab = (path) => {
+    if (path === currentTab.path) return;
+    window.history.pushState(null, '', path);
+    setCurrentTab(getTabFromPath());
+    document.getElementById(tabId(path))?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
   };
 
   const addLog = (message, type = 'info') => {
@@ -118,19 +121,24 @@ function App() {
             </Typography>
             <ConnectionStatus connected={connected} health={health} />
           </Toolbar>
-          <Tabs value={currentTab} onChange={(event, index) => openTab(index)} variant="scrollable" scrollButtons="auto"
-            sx={{ bgcolor: 'background.default' }}>
-            {TABS.map(({ path, label, Icon }) => (
-              <Tab key={path} label={label} icon={<Icon fontSize="small" />} iconPosition="start" sx={{ minHeight: 48 }} />
-            ))}
-          </Tabs>
+          <WorkflowTabs steps={TABS} currentPath={currentTab.path} onNavigate={openTab} />
         </AppBar>
 
-        <Container maxWidth="xl" sx={{ py: 4 }}>
-          {currentTab === 0 && <LiveDashboard connected={connected} onOpenTraining={() => openTab(3)} />}
-          {currentTab === 1 && <DataDownload onAddLog={addLog} />}
-          {currentTab === 2 && <LagAnalysis onAddLog={addLog} />}
-          {currentTab === 3 && <TrainingBacktest onAddLog={addLog} />}
+        <Container maxWidth="xl" id="workflow-panel" role="tabpanel" aria-labelledby={tabId(currentTab.path)}
+          sx={{ pt: 4, pb: nextTab ? 8 : 4 }}>
+          <RunsProvider>
+            {Page === LiveDashboard
+              ? <LiveDashboard connected={connected} onOpenTraining={() => openTab('/training')} />
+              : <Page onAddLog={addLog} />}
+          </RunsProvider>
+          {nextTab && (
+            <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 3 }}>
+              <Button variant="outlined" endIcon={<ArrowForwardIcon />} onClick={() => openTab(nextTab.path)}
+                sx={{ textTransform: 'none' }}>
+                Continue to {nextTab.label}
+              </Button>
+            </Box>
+          )}
         </Container>
         <ActivityLogPanel
           logs={activityLogs}

@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from crypto_compare.ml_model import BinaryModel, classification_scores
+from crypto_compare.ml_model import BinaryModel, calibration_table, classification_scores
 
 
 def trivial(n=3000, seed=0):
@@ -91,3 +91,27 @@ def test_classification_scores():
     assert masked["n"] == 2 and masked["accuracy"] == 1.0                    # unknown labels are ignored
     assert np.isnan(classification_scores(np.array([1, 1]), np.array([0.6, 0.7]))["auc"])
     assert classification_scores(np.array([-1]), np.array([0.5]))["n"] == 0
+    assert classification_scores(np.array([-1]), np.array([0.5]))["calibration"] is None
+
+
+def test_calibration_table_compares_predictions_with_outcomes():
+    labels = np.array([0, 1, 1, 1, 0, 1])
+    table = calibration_table(labels, np.array([0.02, 0.52, 0.53, 0.54, 0.97, 1.0]), n_bins=20)
+    assert table["edges"][0] == 0.0 and table["edges"][-1] == 1.0 and len(table["edges"]) == 21
+    assert table["count"][0] == 1 and table["count"][10] == 3 and table["count"][19] == 2   # 1.0 joins the last bin
+    assert sum(table["count"]) == 6
+    assert table["mean_predicted"][10] == pytest.approx(0.53) and table["positive_rate"][10] == 1.0
+    assert table["positive_rate"][19] == 0.5 and table["positive_rate"][0] == 0.0
+    assert table["positive_rate"][5] is None and table["mean_predicted"][5] is None           # empty bin
+
+
+def test_importance_names_the_input_the_model_uses():
+    rng = np.random.default_rng(3)
+    X = rng.normal(size=(4000, 2))
+    y = (X[:, 1] > 0).astype(int)                       # only the second input matters
+    model = BinaryModel({"n_estimators": 20}, feature_names=["noise", "signal"]).fit(X, y)
+    shares = model.importance()
+    assert set(shares) == {"noise", "signal"} and sum(shares.values()) == pytest.approx(1.0)
+    assert shares["signal"] > 0.95
+    assert BinaryModel.from_dict(model.to_dict()).importance() == pytest.approx(shares)
+    assert BinaryModel().fit(X[:50], np.ones(50)).importance() == {}     # a constant model learned nothing

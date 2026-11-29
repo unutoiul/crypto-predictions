@@ -23,10 +23,10 @@ export const heatCellSx = (colorPair, highlighted) => ({
   outlineOffset: -2,
 });
 
-export function HeatLegend({ edges, format, suffix }) {
+export function HeatLegend({ edges, format, suffix, negativeLabel }) {
   return (
     <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mt: 1 }}>
-      {heatLegendSteps(edges, format).map((step) => (
+      {heatLegendSteps(edges, format, negativeLabel).map((step) => (
         <Box key={step.label} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
           <Box sx={{ width: 14, height: 14, borderRadius: '2px', bgcolor: step.background }} />
           <Typography variant="caption" color="text.secondary">

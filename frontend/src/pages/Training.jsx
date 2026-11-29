@@ -1,18 +1,20 @@
 import PageHeader from '../components/common/PageHeader';
-import BacktestLab from '../components/training/BacktestLab';
-import CorrelationExplorer from '../components/training/CorrelationExplorer';
+import RunModels from '../components/training/RunModels';
+import TrainingLab from '../components/training/TrainingLab';
 
-function TrainingBacktest({ onAddLog }) {
+function Training({ onAddLog }) {
   return (
     <>
-      <PageHeader title="Training & Backtest">
-        Train the lag-strategy models on a market regime, test them on the week they have not seen, and check whether
-        the result survives realistic trading conditions.
+      <PageHeader title="Training">
+        Under <strong>Market regimes</strong>, choose a downloaded period and select <strong>Start</strong>. The run
+        trains the models, then tests them on the final week. This tab shows what the models learned; the{' '}
+        <strong>Backtest</strong> tab shows what trading on them would have returned. The saved models also feed the
+        Live Dashboard.
       </PageHeader>
-      <BacktestLab onAddLog={onAddLog} />
-      <CorrelationExplorer onAddLog={onAddLog} />
+      <TrainingLab onAddLog={onAddLog} />
+      <RunModels />
     </>
   );
 }
 
-export default TrainingBacktest;
+export default Training;

@@ -1,47 +1,53 @@
-import { useState } from 'react';
-import { Alert, Box, Chip, Tab, Tabs, Typography } from '@mui/material';
+import { Alert, Box, Card, Chip, Tab, Tabs, Typography } from '@mui/material';
 import { STATUS } from '../../utils/status';
 import RegimeResult from './RegimeResult';
+import RegimesOverview from './RegimesOverview';
 import WalkForwardResult from './WalkForwardResult';
 
-/** Full results of one run: one tab per market regime, or the walk-forward view. */
-function RunResults({ results }) {
+/** Backtest of one run: the walk-forward view, or an overview and one tab per market regime. */
+function RunResults({ results, regime, onSelectRegime }) {
   const names = Object.keys(results.regimes || {});
-  const [selected, setSelected] = useState(0);
-  const index = Math.min(selected, Math.max(names.length - 1, 0));
+  const disclaimer = (
+    <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1 }}>
+      {results.disclaimer}
+    </Typography>
+  );
 
   if (results.walk_forward) {
-    return <WalkForwardResult wf={results.walk_forward} />;
+    return (
+      <>
+        <WalkForwardResult wf={results.walk_forward} config={results.config} />
+        {disclaimer}
+      </>
+    );
   }
   if (names.length === 0) {
     return <Alert severity="info">This run has no results.</Alert>;
   }
-  const current = results.regimes[names[index]];
+  const current = names.includes(regime) ? regime : names[0];
   return (
-    <Box>
+    <>
+      {names.length > 1 && <RegimesOverview results={results} names={names} />}
       {names.length > 1 && (
-        <Tabs value={index} onChange={(event, value) => setSelected(value)} variant="scrollable" sx={{ mb: 2 }}>
-          {names.map((name) => {
-            const status = STATUS[results.regimes[name].assessment?.status];
-            return (
-              <Tab key={name} label={
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  {results.regimes[name].regime.label}
-                  {status && <Chip size="small" label={status.label} color={status.severity} variant="outlined" />}
-                </Box>
-              } />
-            );
-          })}
-        </Tabs>
+        <Card sx={{ mb: 3 }}>
+          <Tabs value={current} onChange={(event, name) => onSelectRegime(name)} variant="scrollable" aria-label="Market regime">
+            {names.map((name) => {
+              const status = STATUS[results.regimes[name].assessment?.status];
+              return (
+                <Tab key={name} value={name} sx={{ textTransform: 'none' }} label={
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                    {results.regimes[name].regime.label}
+                    {status && <Chip size="small" label={status.label} color={status.severity} variant="outlined" />}
+                  </Box>
+                } />
+              );
+            })}
+          </Tabs>
+        </Card>
       )}
-      {names.length === 1 && (
-        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>{current.regime.label}</Typography>
-      )}
-      <RegimeResult key={names[index]} result={current} config={results.config} />
-      <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 2 }}>
-        {results.disclaimer}
-      </Typography>
-    </Box>
+      <RegimeResult key={current} result={results.regimes[current]} config={results.config} />
+      {disclaimer}
+    </>
   );
 }
 

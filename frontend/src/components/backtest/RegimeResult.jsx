@@ -1,48 +1,93 @@
-import { Box, Grid, TableCell, TableRow, Typography } from '@mui/material';
-import { CHART_COLORS, barOptions, coinColors, lineOptions } from '../../theme/charts';
+import { Grid, TableCell, TableRow, Typography } from '@mui/material';
+import { CHART_COLORS, VALUE_FORMATS, coinColors, groupedBarOptions, lineOptions } from '../../theme/charts';
 import { intFmt, num, pct, thr } from '../../utils/format';
+import { scenarioLabel } from '../../utils/labels';
+import { realisticScenario } from '../../utils/runStats';
 import Chart from '../common/Chart';
 import DataTable from '../common/DataTable';
-import { Delta, StatTile, Swatch } from '../common/values';
-import ThresholdGrid from './ThresholdGrid';
-import { SectionTitle, Verdict } from './resultParts';
+import SectionCard from '../common/SectionCard';
+import SectionTitle from '../common/SectionTitle';
+import { Delta, Swatch } from '../common/values';
+import { ControlsSection, ExecutionSection, ExitsSection } from './FrictionSections';
+import ThresholdSection from './ThresholdSection';
+import { TileRow, Verdict } from './resultParts';
 
-const left = (label) => ({ label, align: 'left' });
 const paperPct = (value) => (value !== undefined ? `${value > 0 ? '+' : ''}${value}%` : '–');
-const sum = (values) => values.reduce((a, b) => a + b, 0);
+const percent = (value) => (value === null || value === undefined ? null : value * 100);
 
 function EquityCharts({ equity, order, colors, leader }) {
   if (!equity) return null;
+  const hasRealistic = Boolean(equity.portfolio.realistic);
   const portfolio = [
-    { name: 'Lag strategy', values: equity.portfolio.lag, color: CHART_COLORS.accent },
+    { name: 'Lag strategy, paper fills', values: equity.portfolio.lag, color: CHART_COLORS.accent },
+    { name: 'Lag strategy, realistic fills', values: equity.portfolio.realistic, color: CHART_COLORS.alternate },
     { name: 'Buy-and-hold', values: equity.portfolio.bh, color: CHART_COLORS.context },
+    { name: `${leader} buy-and-hold`, values: equity.leader_bh, color: CHART_COLORS.contextLight },
   ];
-  if (equity.leader_bh) {
-    portfolio.push({ name: `${leader} buy-and-hold`, values: equity.leader_bh, color: CHART_COLORS.contextLight });
-  }
-  const perCoin = order
+  const perCoin = (key) => order
     .filter((s) => equity.series[s])
-    .map((s) => ({ name: s, values: equity.series[s].lag, color: colors[s] }));
+    .map((s) => ({ name: s, values: equity.series[s][key], color: colors[s] }));
   return (
-    <Grid container spacing={2}>
+    <>
+      <SectionTitle title="Small-cap portfolio over the test week"
+        note={`Cumulative return of equal stakes in the small caps${hasRealistic ? '. The gap between the blue and orange lines is what the fill assumption is worth' : ', paper fill assumption'}.`} />
+      <Chart options={lineOptions({ ts: equity.ts, series: portfolio, height: 320 })} />
+      <Grid container spacing={3}>
+        <Grid item xs={12} lg={6}>
+          <SectionTitle title="Lag strategy by coin, paper fills" note="Cumulative return per coin." />
+          <Chart options={lineOptions({ ts: equity.ts, series: perCoin('lag') })} />
+        </Grid>
+        <Grid item xs={12} lg={6}>
+          {hasRealistic ? (
+            <>
+              <SectionTitle title="Lag strategy by coin, realistic fills" note="The same coins, filled at the next bar and paying the spread." />
+              <Chart options={lineOptions({ ts: equity.ts, series: perCoin('realistic') })} />
+            </>
+          ) : (
+            <>
+              <SectionTitle title="Buy-and-hold by coin" note="What simply holding each coin returned." />
+              <Chart options={lineOptions({ ts: equity.ts, series: perCoin('bh') })} />
+            </>
+          )}
+        </Grid>
+      </Grid>
+    </>
+  );
+}
+
+function CoinCharts({ coins, order, realistic }) {
+  const series = [
+    { name: 'Lag strategy, paper fills', color: CHART_COLORS.accent, values: order.map((s) => percent(coins[s].lag.total_return)) },
+    realistic && { name: 'Lag strategy, realistic fills', color: CHART_COLORS.alternate, values: order.map((s) => percent(realistic.reoptimized.returns[s])) },
+    { name: 'Buy-and-hold', color: CHART_COLORS.context, values: order.map((s) => percent(coins[s].bh.total_return)) },
+  ].filter(Boolean);
+  const perTrade = [
+    { name: 'Average profit per trade, paper fills', color: CHART_COLORS.accent,
+      values: order.map((s) => (coins[s].lag.avg_trade_return === null ? null : coins[s].lag.avg_trade_return * 1e4)) },
+    { name: 'Spread cost of a round trip', color: CHART_COLORS.context, values: order.map((s) => 2 * coins[s].roll_half_spread_bps) },
+  ];
+  return (
+    <Grid container spacing={3}>
       <Grid item xs={12} lg={6}>
-        <SectionTitle title="Small-cap portfolio, out-of-sample" note="Cumulative return, equal weight, paper fill assumption." />
-        <Chart options={lineOptions({ ts: equity.ts, series: portfolio })} />
+        <SectionTitle title="Return over the test week" note="Each coin under the paper's fills, under realistic fills, and when simply held." />
+        <Chart options={groupedBarOptions({ categories: order, series })} />
       </Grid>
       <Grid item xs={12} lg={6}>
-        <SectionTitle title="Lag strategy by coin, out-of-sample" note="Cumulative return per coin; the table below has the values." />
-        <Chart options={lineOptions({ ts: equity.ts, series: perCoin })} />
+        <SectionTitle title="What a trade earns on paper, and what the spread would take"
+          note="Basis points per trade. The paper profit is after fees but assumes a fill at the price that produced the signal; buying and selling at the real bid and ask costs the grey bar on top. A spread of 0 means it could not be estimated." />
+        <Chart options={groupedBarOptions({ categories: order, series: perTrade, format: VALUE_FORMATS.bps, axisSuffix: '' })} />
       </Grid>
     </Grid>
   );
 }
 
-function CoinTable({ coins, order, colors, paperReturns }) {
+function CoinTable({ coins, order, colors, paperReturns, realistic }) {
   return (
     <DataTable
       columns={[
-        'Coin', 'Buy-and-hold', 'Lag strategy', paperReturns && 'Paper B&H', paperReturns && 'Paper lag', 'Trades',
-        'Win rate', 'Bars held', 'Sharpe (ann.)', 'Max drawdown', 'Entry AUC', 'No-trade minutes',
+        'Coin', 'Buy-and-hold', 'Lag strategy', realistic && 'Lag, realistic fills', paperReturns && 'Paper B&H',
+        paperReturns && 'Paper lag', 'Trades', 'Win rate', 'Per trade (bps)', 'Bars held', 'Time in market',
+        'Sharpe (ann.)', 'Max drawdown', 'Half-spread (bps)', 'No-trade minutes',
       ]}
     >
       {order.map((symbol) => {
@@ -59,14 +104,17 @@ function CoinTable({ coins, order, colors, paperReturns }) {
             </TableCell>
             <TableCell align="right"><Delta value={coin.bh.total_return} /></TableCell>
             <TableCell align="right"><Delta value={coin.lag.total_return} /></TableCell>
+            {realistic && <TableCell align="right"><Delta value={realistic.reoptimized.returns[symbol]} /></TableCell>}
             {paperReturns && <TableCell align="right">{paperPct(ref.bh)}</TableCell>}
             {paperReturns && <TableCell align="right">{paperPct(ref.lag)}</TableCell>}
             <TableCell align="right">{intFmt(coin.lag.n_trades)}</TableCell>
             <TableCell align="right">{pct(coin.lag.hit_rate, 0, false)}</TableCell>
+            <TableCell align="right">{num(coin.lag.avg_trade_return === null ? null : coin.lag.avg_trade_return * 1e4, 1)}</TableCell>
             <TableCell align="right">{num(coin.lag.avg_duration_bars, 1)}</TableCell>
+            <TableCell align="right">{pct(coin.lag.exposure, 0, false)}</TableCell>
             <TableCell align="right">{num(coin.lag.sharpe, 1)}</TableCell>
             <TableCell align="right">{pct(coin.lag.max_drawdown, 1, false)}</TableCell>
-            <TableCell align="right">{num(coin.model.entry.auc, 3)}</TableCell>
+            <TableCell align="right">{num(coin.roll_half_spread_bps, 1)}</TableCell>
             <TableCell align="right">{num(coin.oos_zero_trade_pct, 0)}%</TableCell>
           </TableRow>
         );
@@ -75,90 +123,7 @@ function CoinTable({ coins, order, colors, paperReturns }) {
   );
 }
 
-function ExecutionSection({ scenarios }) {
-  return (
-    <>
-      <SectionTitle title="Execution: what survives realistic fills?"
-        note="Out-of-sample mean return of the small caps, thresholds re-optimised in-sample for each scenario." />
-      <Chart options={barOptions({ rows: scenarios.map((s) => ({ label: s.name, value: s.reoptimized.mean_return })) })} />
-      <DataTable
-        columns={['Scenario', left('Fill'), 'Half-spread (bps, mean)', 'Same thresholds', 'Re-optimised thresholds',
-          'Re-optimised return', 'Trades (all coins)']}
-      >
-        {scenarios.map((s) => {
-          const spreads = Object.values(s.half_spread_bps || {});
-          return (
-            <TableRow key={s.name} hover>
-              <TableCell>{s.name}</TableCell>
-              <TableCell>{s.spec.fill === 'next_open' ? 'next bar open' : 'signal bar close'}</TableCell>
-              <TableCell align="right">{spreads.length ? num(sum(spreads) / spreads.length, 1) : '–'}</TableCell>
-              <TableCell align="right"><Delta value={s.same_thresholds.mean_return} /></TableCell>
-              <TableCell align="right">{thr(s.reoptimized.entry)} / {thr(s.reoptimized.hold)}</TableCell>
-              <TableCell align="right"><Delta value={s.reoptimized.mean_return} /></TableCell>
-              <TableCell align="right">{intFmt(sum(Object.values(s.reoptimized.trades || {})))}</TableCell>
-            </TableRow>
-          );
-        })}
-      </DataTable>
-    </>
-  );
-}
-
-function ExitsSection({ exits }) {
-  return (
-    <>
-      <SectionTitle title="Exit rules" note="Same entry model; only the way the position is closed changes." />
-      <DataTable
-        columns={['Exit rule', 'Paper fills', 'Realistic fills', 'Trades per coin', 'Win rate', 'Bars held', 'Max drawdown']}
-      >
-        {exits.map((e) => (
-          <TableRow key={e.name} hover>
-            <TableCell>{e.name}</TableCell>
-            <TableCell align="right"><Delta value={e.paper.mean_return} /></TableCell>
-            <TableCell align="right"><Delta value={e.realistic?.mean_return} /></TableCell>
-            <TableCell align="right">{num(e.paper.mean_trades, 0)}</TableCell>
-            <TableCell align="right">{pct(e.paper.hit_rate, 0, false)}</TableCell>
-            <TableCell align="right">{num(e.paper.avg_duration_bars, 1)}</TableCell>
-            <TableCell align="right">{pct(e.paper.max_drawdown, 1, false)}</TableCell>
-          </TableRow>
-        ))}
-      </DataTable>
-    </>
-  );
-}
-
-function ControlsSection({ base, controls, skipped }) {
-  const rows = [
-    { label: 'baseline', value: base.mean_oos_return, color: CHART_COLORS.accent },
-    { label: 'buy-and-hold', value: base.mean_bh_return, color: CHART_COLORS.context },
-    ...controls.map(([name, c]) => ({ label: name, value: c.mean_oos_return, color: CHART_COLORS.context })),
-  ];
-  return (
-    <>
-      <SectionTitle title="Controls"
-        note="The whole procedure repeated with the signal removed or replaced. Out-of-sample mean return of the small caps, paper fills." />
-      <Chart options={barOptions({ rows })} />
-      <DataTable columns={['Control', left('Features'), 'Thresholds', 'In-sample', 'Out-of-sample']}>
-        {controls.map(([name, c]) => (
-          <TableRow key={name} hover>
-            <TableCell>{name}</TableCell>
-            <TableCell>{(c.features || []).join(', ')}</TableCell>
-            <TableCell align="right">{thr(c.best.entry)} / {thr(c.best.hold)}</TableCell>
-            <TableCell align="right"><Delta value={c.mean_is_return} /></TableCell>
-            <TableCell align="right"><Delta value={c.mean_oos_return} /></TableCell>
-          </TableRow>
-        ))}
-      </DataTable>
-      {skipped.map(([name, c]) => (
-        <Typography key={name} variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
-          {name} skipped: {c.skipped}
-        </Typography>
-      ))}
-    </>
-  );
-}
-
-/** Results of one market regime. */
+/** Backtest of one market regime: the frozen models traded over the week they were not trained on. */
 function RegimeResult({ result, config }) {
   const base = result.baseline;
   const assessment = result.assessment;
@@ -167,13 +132,14 @@ function RegimeResult({ result, config }) {
   const colors = coinColors(order);
   const paper = result.paper || {};
   const paperReturns = paper.returns_pct;
+  const realistic = realisticScenario(base);
   const controls = Object.entries(result.controls || {}).filter(([, c]) => !c.skipped);
   const skipped = Object.entries(result.controls || {}).filter(([, c]) => c.skipped);
 
   const tiles = [
     { label: 'Lag strategy, paper fills', value: pct(base.mean_oos_return), note: 'mean of the small caps' },
+    { label: 'Lag strategy, realistic fills', value: pct(assessment?.realistic_return), note: realistic ? scenarioLabel(realistic.spec) : 'not tested' },
     { label: 'Buy-and-hold', value: pct(base.mean_bh_return), note: 'same coins, same week' },
-    { label: 'Lag strategy, realistic fills', value: pct(assessment?.realistic_return), note: assessment?.realistic_scenario || 'not tested' },
     {
       label: 'Thresholds (entry / hold)',
       value: `${thr(base.best.entry)} / ${thr(base.best.hold)}`,
@@ -184,42 +150,28 @@ function RegimeResult({ result, config }) {
   ];
 
   return (
-    <Box>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-        {result.regime.start} → {result.regime.end} (UTC). Trained on {intFmt(result.split.in_sample.bars)} bars up to{' '}
-        {result.split.in_sample.end}; tested on {intFmt(result.split.out_of_sample.bars)} bars from{' '}
-        {result.split.out_of_sample.start}.
-      </Typography>
-      <Verdict assessment={assessment} />
+    <>
+      <SectionCard
+        title={result.regime.label}
+        subtitle={`${result.regime.start} → ${result.regime.end} (UTC). Trained on ${intFmt(result.split.in_sample.bars)} bars up to ${result.split.in_sample.end}; tested on ${intFmt(result.split.out_of_sample.bars)} bars from ${result.split.out_of_sample.start}.`}
+      >
+        <Verdict assessment={assessment} />
+        <TileRow tiles={tiles} />
+        <EquityCharts equity={base.equity} order={order} colors={colors} leader={config.leader} />
+      </SectionCard>
 
-      <Grid container spacing={1.5}>
-        {tiles.map((tile) => (
-          <Grid item xs={6} md={2} key={tile.label}><StatTile {...tile} /></Grid>
-        ))}
-      </Grid>
+      <SectionCard title="Coin by coin"
+        subtitle={paperReturns ? '“Paper” columns in the table are the values published for this regime (truncated to whole percent).' : undefined}>
+        <CoinCharts coins={coins} order={order} realistic={realistic} />
+        <SectionTitle title="Per coin, out-of-sample" />
+        <CoinTable coins={coins} order={order} colors={colors} paperReturns={paperReturns} realistic={realistic} />
+      </SectionCard>
 
-      <EquityCharts equity={base.equity} order={order} colors={colors} leader={config.leader} />
-
-      <SectionTitle title="Per coin, out-of-sample"
-        note={paperReturns ? '“Paper” columns are the values published for this regime (truncated to whole percent).' : undefined} />
-      <CoinTable coins={coins} order={order} colors={colors} paperReturns={paperReturns} />
-
-      <Grid container spacing={3}>
-        <Grid item xs={12} md={6}>
-          <SectionTitle title="Threshold search, in-sample" note="Mean cumulative return of the small caps for every entry / hold pair." />
-          <ThresholdGrid table={base.grid} best={base.best} />
-        </Grid>
-        <Grid item xs={12} md={6}>
-          <SectionTitle title="The same pairs, out-of-sample"
-            note={`The selected pair ranks ${base.oos_rank_of_selected} of ${base.oos_grid.length} out-of-sample.`} />
-          <ThresholdGrid table={base.oos_grid} best={base.best} showLegend={false} />
-        </Grid>
-      </Grid>
-
-      {base.execution?.length > 0 && <ExecutionSection scenarios={base.execution} />}
+      <ThresholdSection base={base} />
+      {base.execution?.length > 0 && <ExecutionSection base={base} order={order} />}
       {base.exits?.length > 0 && <ExitsSection exits={base.exits} />}
-      {controls.length > 0 && <ControlsSection base={base} controls={controls} skipped={skipped} />}
-    </Box>
+      {controls.length > 0 && <ControlsSection base={base} controls={controls} skipped={skipped} leader={config.leader} />}
+    </>
   );
 }
 

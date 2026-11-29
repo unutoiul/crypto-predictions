@@ -4,6 +4,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import DeleteIcon from '@mui/icons-material/Delete';
 import api from '../../services/api';
 import { localDate, localDateTime } from '../../utils/format';
+import { explain } from '../../utils/termHelp';
 import DataTable from '../common/DataTable';
 import Loading from '../common/Loading';
 import SectionCard from '../common/SectionCard';
@@ -15,7 +16,7 @@ const COLUMNS = [
   { label: 'Candles' },
   { label: 'Size' },
   { label: 'Downloaded' },
-  { label: 'Actions', align: 'right' },
+  { label: 'Actions', align: 'right', help: explain('Tools for this saved file.', 'The trash button deletes the file.') },
 ];
 
 /** The CSV files saved on the backend. */

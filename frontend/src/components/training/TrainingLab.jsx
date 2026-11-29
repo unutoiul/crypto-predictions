@@ -1,17 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Alert, Box, Button, CircularProgress, Typography } from '@mui/material';
+import { useEffect, useState } from 'react';
+import { Alert, Button, CircularProgress, Typography } from '@mui/material';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import api from '../../services/api';
 import { useJob, findActiveJob } from '../../hooks/useJob';
-import { num } from '../../utils/format';
+import { useRuns } from '../../hooks/useRuns';
 import JobProgress from '../common/JobProgress';
-import Loading from '../common/Loading';
 import SectionCard from '../common/SectionCard';
-import BacktestForm from './BacktestForm';
+import RunForm from './RunForm';
 import RunsTable from './RunsTable';
-import RunResults from './RunResults';
-import TrainedModels from './TrainedModels';
 
 const DEFAULT_SETTINGS = {
   mode: 'regimes',
@@ -23,32 +19,17 @@ const DEFAULT_SETTINGS = {
   wfEnd: '2024-05-01',
 };
 
-/** Train the entry / hold models, pick thresholds in-sample, test out-of-sample, review the runs. */
-function BacktestLab({ onAddLog }) {
+/** Start a run (train the models, pick thresholds, backtest) and choose which saved run to look at. */
+function TrainingLab({ onAddLog }) {
+  const { runs, listed, runId, select, reload, remove, error: runsError, clearError } = useRuns();
   const [regimes, setRegimes] = useState([]);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
-  const [runs, setRuns] = useState([]);
-  const [runId, setRunId] = useState('');
-  const [results, setResults] = useState(null);
-  const [models, setModels] = useState([]);
-  const [loadingRun, setLoadingRun] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [jobId, setJobId] = useState(null);
 
   const log = (message, type = 'info') => onAddLog && onAddLog(message, type);
   const updateSettings = (changes) => setSettings((current) => ({ ...current, ...changes }));
-
-  const loadRuns = useCallback(async (selectId) => {
-    try {
-      const [runData, modelData] = await Promise.all([api.runs(), api.models()]);
-      setRuns(runData.runs || []);
-      setModels(modelData.models || []);
-      setRunId((current) => selectId || current || (runData.runs && runData.runs[0] ? runData.runs[0].run_id : ''));
-    } catch (e) {
-      setError(e.message);
-    }
-  }, []);
 
   useEffect(() => {
     api
@@ -60,31 +41,13 @@ function BacktestLab({ onAddLog }) {
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
-    loadRuns();
     findActiveJob('backtest').then((id) => id && setJobId(id));
-  }, [loadRuns]);
-
-  useEffect(() => {
-    if (!runId) {
-      setResults(null);
-      return;
-    }
-    let cancelled = false;
-    setLoadingRun(true);
-    api
-      .run(runId)
-      .then((data) => !cancelled && setResults(data))
-      .catch((e) => !cancelled && setError(e.message))
-      .finally(() => !cancelled && setLoadingRun(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [runId]);
+  }, []);
 
   const job = useJob(jobId, (finished) => {
     if (finished.status === 'completed' && finished.result) {
       log(`Run ${finished.result.run_id} finished`, 'success');
-      loadRuns(finished.result.run_id);
+      reload(finished.result.run_id);
     } else if (finished.status === 'failed') {
       log(`Run failed: ${finished.error}`, 'error');
     }
@@ -113,32 +76,23 @@ function BacktestLab({ onAddLog }) {
     }
   };
 
-  const remove = async (id) => {
+  const deleteRun = async (id) => {
     try {
-      await api.deleteRun(id);
+      await remove(id);
       log(`Deleted run ${id}`, 'success');
-      if (id === runId) {
-        setRunId('');
-        setResults(null);
-      }
-      loadRuns();
     } catch (e) {
       setError(e.message);
     }
   };
 
-  const runModels = models
-    .filter((m) => m.run_id === runId)
-    .map((m) => ({ coin: `${m.symbol} · ${m.regime}`, accuracy: m.entry_accuracy, type: `entry AUC ${num(m.entry_auc, 3)}` }));
-  const csvFiles = Object.values(results?.files || {}).filter((name) => name.endsWith('.csv'));
-
+  const problem = error || runsError;
   return (
     <>
       <SectionCard
-        title="Train and backtest"
-        subtitle="For each coin, two LightGBM classifiers learn from the previous minute's BTC and coin returns whether the next minute is worth entering or holding. Thresholds are chosen on the training period; the final week is kept aside as the test."
+        title="Train the models"
+        subtitle="For each coin, two LightGBM classifiers learn from the previous minute's BTC and coin returns whether the next minute is worth entering or holding. Thresholds are chosen on the training period; the final week is kept aside and backtested as soon as training ends."
       >
-        <BacktestForm value={settings} onChange={updateSettings} regimes={regimes} loading={loading} />
+        <RunForm value={settings} onChange={updateSettings} regimes={regimes} loading={loading} />
         <Button variant="contained" size="large" onClick={start} disabled={!canStart}
           startIcon={busy ? <CircularProgress size={18} color="inherit" /> : <PlayArrowIcon />}>
           {busy ? 'Running…' : 'Start'}
@@ -148,54 +102,26 @@ function BacktestLab({ onAddLog }) {
             No research data is stored yet. Open the Data Download tab and download the research data sets first.
           </Alert>
         )}
-        {error && (
-          <Alert severity="error" sx={{ mt: 2 }} onClose={() => setError('')}>
-            {error}
+        {problem && (
+          <Alert severity="error" sx={{ mt: 2 }} onClose={() => { setError(''); clearError(); }}>
+            {problem}
           </Alert>
         )}
         <JobProgress job={job} />
       </SectionCard>
 
-      <SectionCard title="Runs">
-        {runs.length === 0 ? (
+      <SectionCard
+        title="Runs"
+        subtitle="Every run keeps its models and its backtest. Select one to see what its models learned below, and what trading on them returned in the Backtest tab."
+      >
+        {listed && runs.length === 0 ? (
           <Typography color="text.secondary">No runs yet. Start one above; a single regime takes under a minute.</Typography>
         ) : (
-          <RunsTable runs={runs} selectedId={runId} onSelect={setRunId} onDelete={remove} busy={busy} />
+          <RunsTable runs={runs} selectedId={runId} onSelect={select} onDelete={deleteRun} busy={busy} />
         )}
       </SectionCard>
-
-      {runId && (
-        <SectionCard
-          title={`Results: ${runId}`}
-          actions={(
-            <>
-              <Button size="small" variant="outlined" startIcon={<OpenInNewIcon />} href={api.reportUrl(runId)}
-                target="_blank" rel="noreferrer">
-                HTML report
-              </Button>
-              {csvFiles.map((name) => (
-                <Button key={name} size="small" href={api.fileUrl(runId, name)}>{name}</Button>
-              ))}
-            </>
-          )}
-        >
-          {loadingRun && <Loading py={4} />}
-          {!loadingRun && results && results.run_id === runId && <RunResults results={results} />}
-        </SectionCard>
-      )}
-
-      {runId && runModels.length > 0 && (
-        <Box sx={{ mb: 3 }}>
-          <TrainedModels models={runModels} />
-          <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1 }}>
-            Accuracy of the entry classifier on the test week. A model that always answers &quot;no&quot; already scores
-            the share of minutes that are not worth entering, so judge by the AUC (0.5 = no information). The Live
-            Dashboard reads these models.
-          </Typography>
-        </Box>
-      )}
     </>
   );
 }
 
-export default BacktestLab;
+export default TrainingLab;

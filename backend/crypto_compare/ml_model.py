@@ -12,6 +12,7 @@ import lightgbm as lgb
 import numpy as np
 
 DEFAULT_PARAMS = {"n_estimators": 100, "learning_rate": 0.1, "num_leaves": 31}
+CALIBRATION_BINS = 20  # probability bins of width 0.05
 
 
 class BinaryModel:
@@ -73,6 +74,15 @@ class BinaryModel:
         """Hard 0/1 decision (probability above one half)."""
         return (self.predict_proba(features) > 0.5).astype(np.int8)
 
+    def importance(self) -> dict[str, float]:
+        """Share of the model's total split gain owed to each input; empty when nothing was learned."""
+        if self.booster is None:
+            return {}
+        gain = np.asarray(self.booster.feature_importance(importance_type="gain"), dtype=np.float64)
+        names = self.feature_names or self.booster.feature_name()
+        total = float(gain.sum())
+        return {name: (float(g) / total if total > 0 else 0.0) for name, g in zip(names, gain)}
+
     # ------------------------------------------------------------------ persistence
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -107,15 +117,37 @@ class BinaryModel:
         return cls.from_dict(read_json(Path(path)), num_threads)
 
 
-def classification_scores(labels: np.ndarray, proba: np.ndarray) -> dict[str, float]:
-    """Accuracy, precision, base rate and AUC for rows with a known label (``labels >= 0``)."""
+def calibration_table(labels: np.ndarray, proba: np.ndarray, n_bins: int = CALIBRATION_BINS) -> dict[str, list]:
+    """Predicted probability against what happened, in equal-width probability bins.
+
+    ``count`` is the number of rows whose prediction fell in a bin, ``mean_predicted`` their average
+    prediction and ``positive_rate`` the share of them whose label was 1 (``None`` for an empty bin).
+    A model is well calibrated when the last two agree.
+    """
+    y = np.asarray(labels, dtype=np.float64)
+    p = np.asarray(proba, dtype=np.float64)
+    which = np.clip((p * n_bins).astype(np.int64), 0, n_bins - 1)  # a prediction of exactly 1 joins the last bin
+    count = np.bincount(which, minlength=n_bins)
+    sum_p = np.bincount(which, weights=p, minlength=n_bins)
+    sum_y = np.bincount(which, weights=y, minlength=n_bins)
+    return {
+        "edges": [round(k / n_bins, 6) for k in range(n_bins + 1)],
+        "count": [int(c) for c in count],
+        "mean_predicted": [float(s / c) if c else None for s, c in zip(sum_p, count)],
+        "positive_rate": [float(s / c) if c else None for s, c in zip(sum_y, count)],
+    }
+
+
+def classification_scores(labels: np.ndarray, proba: np.ndarray) -> dict[str, Any]:
+    """Accuracy, precision, base rate, AUC and calibration for rows with a known label (``labels >= 0``)."""
     labels = np.asarray(labels)
     proba = np.asarray(proba, dtype=np.float64)
     ok = labels >= 0
     y, p = labels[ok].astype(np.int32), proba[ok]
     if len(y) == 0:
         return {"n": 0, "accuracy": float("nan"), "precision": float("nan"),
-                "base_rate": float("nan"), "predicted_rate": float("nan"), "auc": float("nan")}
+                "base_rate": float("nan"), "predicted_rate": float("nan"), "auc": float("nan"),
+                "calibration": None}
     pred = p > 0.5
     auc = float("nan")
     if y.min() != y.max():
@@ -133,4 +165,5 @@ def classification_scores(labels: np.ndarray, proba: np.ndarray) -> dict[str, fl
         "base_rate": float(y.mean()),
         "predicted_rate": float(pred.mean()),
         "auc": auc,
+        "calibration": calibration_table(y, p),
     }

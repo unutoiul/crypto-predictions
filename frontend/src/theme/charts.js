@@ -35,6 +35,10 @@ const axisDefaults = {
   labels: { style: labelStyle },
   title: { style: labelStyle },
 };
+const topLegend = { align: 'left', verticalAlign: 'top', symbolWidth: 14, margin: 8, padding: 0 };
+const dotMarker = { symbol: 'circle', radius: 4, lineColor: surface.paper, lineWidth: 2 };
+// A value label always sits past the end of its bar, never on the fill, where it would be hard to read.
+const outsideLabels = { inside: false, crop: false, overflow: 'allow' };
 
 export function setupCharts() {
   // Keyboard navigation and screen-reader descriptions for every chart in the app.
@@ -58,52 +62,76 @@ export function setupCharts() {
 
 const finite = (v) => v !== null && v !== undefined && Number.isFinite(v);
 
-/** Multi-line time chart. series: [{ name, values, color }], ts: epoch ms. */
-export function lineOptions({ ts, series, unit = '%', height = 300, decimals = 1 }) {
+// Highcharts format strings have no sign flag, so signed labels are built here.
+const signedPercent = (y, digits = 1) => `${y > 0 ? '+' : ''}${y.toFixed(digits)}%`;
+const fixed = (digits, suffix = '') => (y) => `${y.toFixed(digits)}${suffix}`;
+
+/** Ready-made value formats for the builders below. Values arrive in display units (12.5 for 12.5%). */
+export const VALUE_FORMATS = {
+  signedPercent: (y) => signedPercent(y),
+  percent: fixed(1, '%'),
+  wholePercent: fixed(0, '%'),
+  points: (y) => `${y > 0 ? '+' : ''}${y.toFixed(1)} pts`,
+  bps: fixed(1, ' bps'),
+  score: fixed(3),
+};
+
+const tooltipRow = (color, name, value) =>
+  `<span style="color:${color}">●</span> ${name}: <b>${value}</b><br/>`;
+
+/** Smallest multiple drawn on a growth axis: a total loss still needs a place on a log scale. */
+const GROWTH_FLOOR = 0.001;
+
+/**
+ * Multi-line time chart. series: [{ name, values, color }] in percent, ts: epoch ms.
+ * With `growth` the same cumulative returns are drawn as the value of 1 unit invested on a
+ * logarithmic axis, so a line at -96% and one at +5,000% can both be read.
+ */
+export function lineOptions({ ts, series, unit = '%', height = 300, decimals = 1, growth = false }) {
+  const shown = series.filter((s) => s.values && s.values.length);
+  const y = growth ? (v) => Math.max(1 + v / 100, GROWTH_FLOOR) : (v) => v;
   return {
     chart: { type: 'line', height },
     xAxis: { type: 'datetime', crosshair: { color: line.axis, width: 1 } },
-    yAxis: {
-      title: { text: undefined },
-      labels: { format: `{value}${unit}` },
-      plotLines: [{ value: 0, color: line.axis, width: 1, zIndex: 2 }],
-    },
-    legend: {
-      enabled: series.length > 1,
-      align: 'left',
-      verticalAlign: 'top',
-      symbolWidth: 14,
-      margin: 8,
-      padding: 0,
-    },
-    tooltip: {
-      shared: true,
-      valueDecimals: decimals,
-      valueSuffix: unit,
-      xDateFormat: '%Y-%m-%d %H:%M UTC',
-    },
+    yAxis: growth
+      ? {
+        type: 'logarithmic',
+        title: { text: undefined },
+        labels: { formatter() { return `${Highcharts.numberFormat(this.value, this.value < 1 ? 2 : 0)}×`; } },
+        plotLines: [{ value: 1, color: line.axis, width: 1, zIndex: 2 }],
+      }
+      : {
+        title: { text: undefined },
+        labels: { format: `{value}${unit}` },
+        plotLines: [{ value: 0, color: line.axis, width: 1, zIndex: 2 }],
+      },
+    legend: { ...topLegend, enabled: shown.length > 1 },
+    tooltip: growth
+      ? {
+        shared: true,
+        xDateFormat: '%Y-%m-%d %H:%M UTC',
+        pointFormatter() {
+          return tooltipRow(this.color, this.series.name, signedPercent((this.y - 1) * 100, decimals));
+        },
+      }
+      : { shared: true, valueDecimals: decimals, valueSuffix: unit, xDateFormat: '%Y-%m-%d %H:%M UTC' },
     plotOptions: {
       series: {
         lineWidth: 2,
         animation: false,
-        marker: { enabled: false, symbol: 'circle', radius: 4, lineColor: surface.paper, lineWidth: 2 },
+        marker: { ...dotMarker, enabled: false },
         states: { hover: { lineWidthPlus: 0 }, inactive: { opacity: 0.35 } },
       },
     },
-    series: series
-      .filter((s) => s.values && s.values.length)
-      .map((s) => ({ name: s.name, color: s.color, data: ts.map((t, i) => [t, s.values[i]]) })),
+    series: shown.map((s) => ({ name: s.name, color: s.color, data: ts.map((t, i) => [t, y(s.values[i])]) })),
   };
 }
-
-// Highcharts format strings have no sign flag, so signed labels are built here.
-const signedPercent = (y) => `${y > 0 ? '+' : ''}${y.toFixed(1)}%`;
 
 /** Horizontal bars from a zero baseline. rows: [{ label, value (fraction), color? }]. */
 export function barOptions({ rows }) {
   const clean = rows.filter((r) => finite(r.value));
   return {
-    chart: { type: 'bar', height: clean.length * 30 + 56 },
+    chart: { type: 'bar', height: clean.length * 30 + 56, spacingRight: 36 },
     xAxis: {
       categories: clean.map((r) => r.label),
       tickLength: 0,
@@ -115,6 +143,7 @@ export function barOptions({ rows }) {
       plotLines: [{ value: 0, color: line.axis, width: 1, zIndex: 3 }],
       maxPadding: 0.12,
       minPadding: 0.12,
+      tickPixelInterval: 90,
     },
     legend: { enabled: false },
     tooltip: {
@@ -131,6 +160,7 @@ export function barOptions({ rows }) {
         animation: false,
         states: { hover: { brightness: 0.12 } },
         dataLabels: {
+          ...outsideLabels,
           enabled: true,
           formatter() {
             return signedPercent(this.y);
@@ -148,6 +178,160 @@ export function barOptions({ rows }) {
         })),
       },
     ],
+  };
+}
+
+/**
+ * Bars for one or several series side by side, one group per category.
+ * series: [{ name, color, values }] with one value per category, in display units.
+ * `format` writes a value in labels and tooltips; `baseline` is the value bars grow from
+ * (0.5 for an AUC, where one half means "no information"). `vertical` draws columns.
+ */
+export function groupedBarOptions({
+  categories, series, format = VALUE_FORMATS.signedPercent, axisSuffix = '%', baseline = 0, min, max,
+  labels = true, vertical = false, height,
+}) {
+  const barWidth = vertical ? 14 : [16, 11, 9][Math.min(series.length, 3) - 1];
+  const groupHeight = series.length * (barWidth + 3) + 14;
+  return {
+    chart: {
+      type: vertical ? 'column' : 'bar',
+      height: height || (vertical ? 280 : categories.length * groupHeight + 78),
+      spacingRight: vertical ? 10 : 36,
+    },
+    xAxis: {
+      categories,
+      tickLength: 0,
+      labels: { style: valueStyle },
+    },
+    yAxis: {
+      title: { text: undefined },
+      labels: { format: `{value}${axisSuffix}` },
+      plotLines: [{ value: baseline, color: line.axis, width: 1, zIndex: 3 }],
+      min,
+      max,
+      maxPadding: labels ? 0.12 : 0.04,
+      minPadding: labels ? 0.12 : 0.04,
+      tickPixelInterval: 90,
+    },
+    legend: { ...topLegend, enabled: series.length > 1 },
+    tooltip: {
+      shared: true,
+      headerFormat: '<span style="font-size:11px">{point.key}</span><br/>',
+      pointFormatter() {
+        return tooltipRow(this.color, this.series.name, format(this.y));
+      },
+    },
+    plotOptions: {
+      series: {
+        threshold: baseline,
+        pointWidth: barWidth,
+        groupPadding: 0.12,
+        borderWidth: 0,
+        borderRadius: 3,
+        animation: false,
+        states: { hover: { brightness: 0.12 }, inactive: { opacity: 0.5 } },
+        dataLabels: {
+          ...outsideLabels,
+          enabled: labels,
+          formatter() {
+            return format(this.y);
+          },
+          style: { ...labelStyle, color: text.primary, fontWeight: 'normal', textOutline: 'none' },
+        },
+      },
+    },
+    series: series.map((s) => ({
+      name: s.name,
+      color: s.color,
+      // a value may carry its own colour: { y, color }, to set one bar apart from the rest
+      data: s.values.map((v) => {
+        if (v && typeof v === 'object') return finite(v.y) ? { y: v.y, color: v.color } : null;
+        return finite(v) ? v : null;
+      }),
+    })),
+  };
+}
+
+/**
+ * Lines or dots over a numeric (or category) x axis.
+ * series: [{ name, color, points: [[x, y]] | [{ x, y, name }], kind: 'line' | 'dots' | 'reference', radius }]
+ * `x` and `y`: { title, suffix, format, min, max, tick, mark: { value, label } }.
+ */
+export function xyOptions({ series, x = {}, y = {}, categories, height = 280, pointLabel }) {
+  const formatX = x.format || ((v) => `${v}${x.suffix || ''}`);
+  const formatY = y.format || ((v) => `${v}${y.suffix || ''}`);
+  const mark = (axis) => (axis.mark
+    ? [{
+      value: axis.mark.value,
+      color: line.axis,
+      width: 1,
+      zIndex: 2,
+      label: axis.mark.label ? { text: axis.mark.label, style: labelStyle, rotation: 0, y: 12 } : undefined,
+    }]
+    : []);
+  return {
+    chart: { type: 'line', height },
+    xAxis: {
+      categories,
+      title: { text: x.title },
+      labels: { format: `{value}${x.suffix || ''}` },
+      min: x.min,
+      max: x.max,
+      tickInterval: x.tick,
+      minPadding: 0.05,
+      maxPadding: 0.05,
+      plotLines: mark(x),
+      crosshair: { color: line.axis, width: 1 },
+    },
+    yAxis: {
+      title: { text: y.title },
+      labels: { format: `{value}${y.suffix || ''}` },
+      min: y.min,
+      max: y.max,
+      tickInterval: y.tick,
+      plotLines: mark(y),
+    },
+    legend: { ...topLegend, enabled: series.filter((s) => s.kind !== 'reference' || s.name).length > 1 },
+    tooltip: {
+      headerFormat: '',
+      pointFormatter() {
+        const label = pointLabel ? pointLabel(this) : (this.name || this.series.name);
+        const where = categories ? this.category : formatX(this.x);
+        return `<span style="color:${this.color}">●</span> ${label}<br/>${x.title || 'x'}: <b>${where}</b><br/>`
+          + `${y.title || 'y'}: <b>${formatY(this.y)}</b>`;
+      },
+    },
+    plotOptions: {
+      series: {
+        animation: false,
+        lineWidth: 2,
+        marker: { ...dotMarker, enabled: false },
+        states: { hover: { lineWidthPlus: 0 }, inactive: { opacity: 0.35 } },
+      },
+    },
+    series: series.map((s) => {
+      if (s.kind === 'reference') {
+        // what the plot would look like with nothing to see: thin, grey, not interactive
+        return {
+          name: s.name, data: s.points, color: line.axis, lineWidth: 1, enableMouseTracking: false,
+          marker: { enabled: false }, showInLegend: Boolean(s.name), zIndex: 1,
+        };
+      }
+      if (s.kind === 'dots') {
+        // Highcharts wants points in x order, also when no line joins them
+        const byX = [...s.points].sort((a, b) => (a.x ?? a[0]) - (b.x ?? b[0]));
+        return {
+          name: s.name, data: byX, color: s.color, lineWidth: 0, zIndex: s.radius ? 4 : 3,
+          marker: { ...dotMarker, enabled: true, radius: s.radius || 4 },
+          states: { hover: { lineWidthPlus: 0 }, inactive: { opacity: 0.6 } },
+        };
+      }
+      return {
+        name: s.name, data: s.points, color: s.color, zIndex: 3,
+        marker: { ...dotMarker, enabled: Boolean(s.markers) },
+      };
+    }),
   };
 }
 
