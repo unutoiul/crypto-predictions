@@ -12,6 +12,7 @@ import JobProgress from '../common/JobProgress';
 const DAY_MS = 86400000;
 const PRESETS = [{ label: '6 months', days: 182 }, { label: '1 year', days: 365 }, { label: '2 years', days: 730 }];
 const THRESHOLDS = [2, 2.5, 3, 4];
+const MEMORY_WARN_GB = 3;
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 const dayMs = (iso) => new Date(`${iso}T00:00:00Z`).getTime();
 
@@ -93,6 +94,9 @@ function StudyForm({ options, busy, onRun, onDataChanged }) {
   };
 
   const months = validDates ? Math.max(1, Math.round((dayMs(end) - dayMs(start)) / (30.4 * DAY_MS))) : 0;
+  // what a study keeps in memory: the minute path plus the inputs of the busiest timeframe, per coin and minute
+  const bytesPerMinute = timeframes.includes('5m') ? 70 : timeframes.includes('15m') ? 30 : 20;
+  const memoryGb = validDates ? ((dayMs(end) - dayMs(start)) / 60000) * symbols.length * bytesPerMinute / 1e9 : 0;
   const share = (symbol) => cover?.coverage[symbol];
   const absent = cover ? symbols.filter((symbol) => !share(symbol) || share(symbol).bars === 0) : [];
   const partial = cover ? symbols.filter((symbol) => share(symbol)?.bars > 0 && share(symbol).coverage < 0.98) : [];
@@ -162,6 +166,13 @@ function StudyForm({ options, busy, onRun, onDataChanged }) {
       </Box>
 
       {!validDates && <Alert severity="warning" sx={{ mb: 2 }}>The period must end after it starts.</Alert>}
+      {validDates && memoryGb > MEMORY_WARN_GB && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          This study would hold about {memoryGb.toFixed(1)} GB in memory ({months} months of one-minute bars for{' '}
+          {symbols.length} coins). That can make the computer or the server run out of memory. Choose a shorter period
+          or fewer coins, or leave out the 5-minute bars, which take most of it.
+        </Alert>
+      )}
       {cover && cover.ready && (
         <Alert severity="success" sx={{ mb: 2 }}>
           One-minute bars are stored for {symbols.length === 2 ? 'both coins' : `all ${symbols.length} coins`} over

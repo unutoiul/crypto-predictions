@@ -146,6 +146,7 @@ export const api = {
     const params = new URLSearchParams({ coins: coins.join(','), start, end });
     return request(`/api/pipeline/coverage?${params}`);
   },
+  pipelineListings: (coins) => request(`/api/pipeline/listings?${new URLSearchParams({ coins: coins.join(',') })}`),
   pipelineList: (kind) => request(`/api/pipeline/${PIPELINE_PATH[kind]}`).then((data) => data[PIPELINE_PATH[kind]] || []),
   pipelineGet: (kind, id) => request(`/api/pipeline/${PIPELINE_PATH[kind]}/${encodeURIComponent(id)}`),
   pipelineDelete: (kind, id) => remove(`/api/pipeline/${PIPELINE_PATH[kind]}/${encodeURIComponent(id)}`),

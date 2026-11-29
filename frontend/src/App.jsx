@@ -13,6 +13,7 @@ import Strategies from './pages/Strategies';
 import PaperStudy from './pages/PaperStudy';
 import ActivityLogPanel from './components/common/ActivityLogPanel';
 import WorkflowTabs, { tabId } from './components/common/WorkflowTabs';
+import { ActivityLogProvider, useActivityLog } from './hooks/useActivityLog';
 import { PipelineProvider } from './hooks/usePipeline';
 import { RunsProvider } from './hooks/useRuns';
 import api from './services/api';
@@ -78,11 +79,10 @@ function ConnectionStatus({ connected, health }) {
   );
 }
 
-function App() {
+function Shell() {
   const { connected, health } = useBackendHealth();
   const [currentTab, setCurrentTab] = useState(getTabFromPath);
-  const [activityLogs, setActivityLogs] = useState([]);
-  const [logOpen, setLogOpen] = useState(false);
+  const { addLog } = useActivityLog();
   const following = TABS[TABS.indexOf(currentTab) + 1];
   const nextTab = following && !following.extra && !currentTab.extra ? following : null;
   const Page = currentTab.Page;
@@ -107,11 +107,6 @@ function App() {
     setCurrentTab(getTabFromPath());
     document.getElementById(tabId(path))?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
-  };
-
-  const addLog = (message, type = 'info') => {
-    const timestamp = new Date().toLocaleTimeString();
-    setActivityLogs((prev) => [...prev, { timestamp, message, type }]);
   };
 
   return (
@@ -145,14 +140,18 @@ function App() {
             </Box>
           )}
         </Container>
-        <ActivityLogPanel
-          logs={activityLogs}
-          open={logOpen}
-          onOpen={() => setLogOpen(true)}
-          onClose={() => setLogOpen(false)}
-        />
+        <ActivityLogPanel />
       </Box>
     </ThemeProvider>
+  );
+}
+
+/** The activity log wraps everything: any page or background job can write to it. */
+function App() {
+  return (
+    <ActivityLogProvider>
+      <Shell />
+    </ActivityLogProvider>
   );
 }
 

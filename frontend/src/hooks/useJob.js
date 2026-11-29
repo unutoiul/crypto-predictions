@@ -1,15 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import api from '../services/api';
+import { useActivityLog } from './useActivityLog';
 
 /**
  * Poll a background job until it finishes.
  * Returns the latest job record with its accumulated log lines, or null when no job is set.
- * `onDone(job)` fires once when the job completes or fails.
+ * `onDone(job)` fires once when the job completes or fails. Every log line the job writes also
+ * goes to the Activity log, before `onDone` runs.
  */
 export function useJob(jobId, onDone) {
   const [job, setJob] = useState(null);
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
+  const activity = useActivityLog();
+  const forward = useRef(activity?.addJobLines);
+  forward.current = activity?.addJobLines;
 
   useEffect(() => {
     if (!jobId) {
@@ -28,6 +33,7 @@ export function useJob(jobId, onDone) {
         failures = 0;
         logs = logs.concat(update.logs || []);
         const merged = { ...update, logs };
+        if (forward.current) forward.current(merged);
         setJob(merged);
         if (update.status === 'completed' || update.status === 'failed') {
           if (doneRef.current) doneRef.current(merged);

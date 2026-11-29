@@ -108,6 +108,20 @@ def get_options():
     }
 
 
+@router.get("/listings")
+def get_listings(coins: str = Query(..., description="Comma-separated base assets")):
+    """The first day each coin traded against USDT on Binance (``null``: not listed)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    symbols = list(dict.fromkeys(base_asset(s) for s in coins.split(",") if s.strip()))[:60]
+    try:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            days = list(pool.map(data_loader.listing_date, symbols))
+        return {"listings": {sym: (None if day is None else day.isoformat()) for sym, day in zip(symbols, days)}}
+    except data_loader.DataError as exc:
+        raise HTTPException(status_code=502, detail=f"could not reach Binance: {exc}")
+
+
 @router.get("/coverage")
 def get_coverage(coins: str = Query(..., description="Comma-separated base assets"), start: str = Query(...),
                  end: str = Query(...)):

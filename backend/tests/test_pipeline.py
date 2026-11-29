@@ -688,6 +688,37 @@ def test_live_reads_what_it_can_when_a_coin_or_the_leader_is_missing(trained):
     assert set(down["errors"]) == set(TFS) and down["signals"] == [] and "BTC" in down["errors"]["5m"]
 
 
+# --------------------------------------------------------------------------- downloads from the listing day
+def test_a_listing_date_is_asked_once_and_a_symbol_can_start_there(monkeypatch, tmp_path):
+    from datetime import date
+
+    asked = []
+
+    class Answer:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def json(self):
+            return self.rows
+
+    def fake_get(url, *, params=None, timeout=60, retries=3):
+        asked.append(params["symbol"])
+        if params["symbol"] == "GHOSTUSDT":
+            return None
+        return Answer([[date_to_ms("2023-05-05"), "1", "1", "1", "1"]])
+
+    monkeypatch.setattr(dl, "_http_get", fake_get)
+    monkeypatch.setattr(dl, "_listings", {})
+    assert dl.listing_date("pepe") == date(2023, 5, 5) and dl.listing_date("PEPEUSDT") == date(2023, 5, 5)
+    assert dl.listing_date("GHOST") is None and asked == ["PEPEUSDT", "GHOSTUSDT"]
+
+    seen = {}
+    monkeypatch.setattr(dl, "download_symbol", lambda sym, start, end, **kw: seen.setdefault(sym, (start, end)) and {
+        "symbol": sym, "status": "ok"})
+    dl.download(["BTC", "PEPE"], "2017-01-01", "2024-01-31", store=tmp_path, starts={"PEPE": date(2023, 5, 5)})
+    assert seen == {"BTC": ("2017-01-01", "2024-01-31"), "PEPE": (date(2023, 5, 5), "2024-01-31")}
+
+
 # --------------------------------------------------------------------------- the store
 def test_saved_documents_are_listed_linked_and_deleted(tmp_path):
     first = store.new_id("analysis", tmp_path)
@@ -755,6 +786,17 @@ def test_pipeline_api_from_study_to_live_signals(client):
     assert cover["ready"] and cover["coverage"]["FOLA"]["coverage"] == 1.0
     assert client.get("/api/pipeline/coverage", params={"coins": "GHOST", "start": START, "end": END}).json()["missing"] == ["GHOST"]
     assert client.get("/api/pipeline/analyses").json() == {"analyses": []}
+    from datetime import date
+
+    monkeypatch_listing = {"BTC": date(2017, 8, 17), "FOLA": None}
+    import crypto_compare.data_loader as loader
+
+    original, loader.listing_date = loader.listing_date, lambda sym: monkeypatch_listing.get(sym)
+    try:
+        assert client.get("/api/pipeline/listings", params={"coins": "btc,FOLA"}).json() == {
+            "listings": {"BTC": "2017-08-17", "FOLA": None}}
+    finally:
+        loader.listing_date = original
 
     missing = client.post("/api/pipeline/analyses", json={**PERIOD, "coins": ["FOLA", "GHOST"]})
     assert missing.status_code == 409 and "GHOST" in missing.json()["detail"]

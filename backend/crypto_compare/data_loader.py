@@ -313,6 +313,24 @@ def download_symbol(
     return summary
 
 
+_listings: dict[str, date | None] = {}
+
+
+def listing_date(symbol: str) -> date | None:
+    """The first day ``symbol`` traded against USDT on Binance; ``None`` when Binance does not know the pair.
+
+    Asked once per symbol and process: the answer does not change.
+    """
+    pair = pair_symbol(symbol)
+    if pair not in _listings:
+        base = os.getenv("BINANCE_API_BASE") or REST_BASE_DEFAULT
+        resp = _http_get(f"{base}/klines", params={"symbol": pair, "interval": "1d", "startTime": 0, "limit": 1},
+                         timeout=20)
+        rows = resp.json() if resp is not None else []
+        _listings[pair] = parse_date(ms_to_iso(int(rows[0][0]))) if rows else None
+    return _listings[pair]
+
+
 def download(
     symbols: list[str],
     start: Any,
@@ -323,13 +341,18 @@ def download(
     max_workers: int = 4,
     log: LogFn = noop_log,
     progress: Callable[[int, int, str], None] | None = None,
+    starts: dict[str, Any] | None = None,
 ) -> list[dict]:
-    """Download several symbols in parallel (one thread per symbol)."""
+    """Download several symbols in parallel (one thread per symbol).
+
+    ``starts`` gives a symbol its own first day (its listing, for instance) in place of ``start``.
+    """
     symbols = list(dict.fromkeys(base_asset(s) for s in symbols))
+    starts = {base_asset(k): v for k, v in (starts or {}).items()}
     results: dict[str, dict] = {}
     with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(symbols) or 1))) as pool:
         futures = {
-            pool.submit(download_symbol, sym, start, end, store=store, force=force, log=log): sym
+            pool.submit(download_symbol, sym, starts.get(sym, start), end, store=store, force=force, log=log): sym
             for sym in symbols
         }
         for done, future in enumerate(as_completed(futures), start=1):

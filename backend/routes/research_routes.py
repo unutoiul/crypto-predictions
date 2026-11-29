@@ -30,6 +30,7 @@ class DownloadRequest(BaseModel):
     start: str | None = Field(None, description="YYYY-MM-DD, used when no regime is given")
     end: str | None = None
     force: bool = False
+    from_listing: bool = Field(False, description="Start each symbol at its first day on Binance (or at start, if later)")
 
 
 class AnalyzeRequest(BaseModel):
@@ -152,10 +153,20 @@ def start_download(req: DownloadRequest):
 
     def work(job: JobHandle) -> dict:
         summary = []
+        starts: dict[str, Any] = {}
+        if req.from_listing:
+            job.progress(0.0, "finding listing dates", "")
+            for sym in symbols:
+                listed = data_loader.listing_date(sym)
+                if listed is None:
+                    job.log(f"{sym}: Binance does not list {sym}USDT")
+                else:
+                    starts[sym] = max(listed, spans[0]["start"])
+                    job.log(f"{sym}: on Binance since {listed}; downloading from {starts[sym]}")
         for i, span in enumerate(spans):
             job.log(f"{span['name']}: {span['start']} to {span['end']} ({len(symbols)} symbols)")
             results = data_loader.download(
-                symbols, span["start"], span["end"], force=req.force, log=job.log,
+                symbols, span["start"], span["end"], force=req.force, log=job.log, starts=starts,
                 progress=lambda done, total, sym, i=i: job.progress(
                     (i + done / total) / len(spans), "downloading", f"{span['name']}: {sym}"),
             )
