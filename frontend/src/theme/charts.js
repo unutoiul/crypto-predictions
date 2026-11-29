@@ -346,6 +346,43 @@ export function xyOptions({ series, x = {}, y = {}, categories, height = 280, po
   };
 }
 
+/**
+ * The leader's latest bars as multiples of its usual move, with the impact threshold marked.
+ * points: [[time ms, score | null]]. A bar beyond the threshold is an impact and takes the
+ * colour of its direction; the others stay grey.
+ */
+export function impactOptions({ points, threshold, height = 104 }) {
+  const colorOf = (score) => {
+    if (Math.abs(score) < threshold) return CHART_COLORS.contextLight;
+    return score > 0 ? CHART_COLORS.accent : CHART_COLORS.negative;
+  };
+  const mark = (value) => ({ value, color: text.secondary, width: 1, dashStyle: 'Dash', zIndex: 3 });
+  return {
+    chart: { type: 'column', height, spacing: [6, 2, 4, 2] },
+    xAxis: { type: 'datetime', labels: { enabled: false }, tickLength: 0, lineWidth: 0 },
+    yAxis: {
+      title: { text: undefined },
+      labels: { enabled: false },
+      gridLineWidth: 0,
+      softMin: -threshold * 1.3,
+      softMax: threshold * 1.3,
+      plotLines: [{ value: 0, color: line.axis, width: 1, zIndex: 2 }, mark(threshold), mark(-threshold)],
+    },
+    legend: { enabled: false },
+    tooltip: {
+      xDateFormat: 'bar closed %H:%M UTC',
+      pointFormatter() {
+        return `<b>${this.y > 0 ? '+' : ''}${this.y.toFixed(1)}×</b> the usual move`;
+      },
+    },
+    plotOptions: { column: { borderWidth: 0, pointPadding: 0.08, groupPadding: 0, animation: false, threshold: 0 } },
+    series: [{
+      name: 'Bar',
+      data: points.filter((point) => finite(point[1])).map(([x, y]) => ({ x, y, color: colorOf(y) })),
+    }],
+  };
+}
+
 /** Columns of correlation coefficients on a fixed -1 .. 1 scale. */
 export function correlationOptions({ categories, values }) {
   return {

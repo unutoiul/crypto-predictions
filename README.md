@@ -2,7 +2,9 @@
 
 A local web app and command-line tool for studying how Bitcoin's price moves spread to altcoins, and for testing whether that can be traded.
 
-It implements the research engine described in `documentation/Crypto Currency Compare_ Implementation Blueprint.pdf`, which is based on Kurihara & Matsumoto (2026), *Price Transmission from Bitcoin to Altcoins: High-Frequency Evidence and Implications for Trading Strategy* (also in `documentation/`). The paper reports that small, thinly traded altcoins react to Bitcoin about a minute late, and that a simple machine-learning strategy exploiting this beats buy-and-hold by a wide margin. This project reproduces that result and then checks how much of it survives realistic trading conditions.
+The web app is a pipeline of four steps that read each other's results: a **study** of how chosen coins respond to large Bitcoin moves, a **training** that ranks named patterns and learns the probability behind each signal, a **backtest** that builds a stop-loss and three take-profit levels for the patterns you pick, and a **live dashboard** that reads the strategy you built on the bars that have just closed. Every result is tested on months that played no part in producing it, and says plainly whether it has a tested edge.
+
+It also implements the research engine described in `documentation/Crypto Currency Compare_ Implementation Blueprint.pdf`, which is based on Kurihara & Matsumoto (2026), *Price Transmission from Bitcoin to Altcoins: High-Frequency Evidence and Implications for Trading Strategy* (also in `documentation/`). The paper reports that small, thinly traded altcoins react to Bitcoin about a minute late, and that a simple machine-learning strategy exploiting this beats buy-and-hold by a wide margin. This project reproduces that result and then checks how much of it survives realistic trading conditions.
 
 Everything here is research software. Nothing places orders, and nothing in it is trading advice.
 
@@ -32,19 +34,45 @@ npm run dev                                 # web app on http://localhost:3000
 
 ## Using the web app
 
-The app opens on **Data Download**. The numbered tabs follow the workflow from left to right, and you can jump directly to any step.
+The app opens on **Data Download**. The numbered tabs follow the workflow from left to right, and you can jump directly to any step. Each of the steps 2 to 5 shows the chain it belongs to (study → training → strategy → live), so a signal can be traced back to the patterns and the data behind it.
 
 | Tab | What it does |
 |---|---|
-| **Data Download** | *Research Data Sets* fetches one-minute bars for the six market regimes of the paper from the Binance public data archive (about 90 MB, a couple of minutes). Below it, *Market Universe* ranks every coin trading against USDT by 24-hour trade count (the paper's liquidity measure), measures how each one lines up with BTC and ETH over the latest ~1,000 minutes (same minute, one minute later), and saves the candles of the coins you tick as CSV. |
-| **Lag Analysis** | For a regime: cross-correlation of each coin with Bitcoin at lags of −5 to +5 minutes, Granger causality tests in both directions, and each coin's response to a Bitcoin shock. Shows which coins react at once and which react late. |
-| **Training** | Starts a run: trains the entry and hold models on the first weeks of a regime (or fold by fold over a date range), picks the thresholds, and tests the frozen strategy on the final week. Then shows what the models learned: how well they rank minutes (AUC), how often their picks come true, how well calibrated and how confident they are, how much they lean on Bitcoin, how they score with an input removed, and whether the result carries over from the training period to the test week. |
-| **Backtest** | What trading on a run's models would have returned over the test week: every regime side by side, the portfolio under the paper's assumptions and under realistic fills, each coin, the threshold search with its overfitting checks, the execution scenarios, alternative exit rules and the control experiments. Each run also has a standalone HTML report and CSV files. |
-| **Live Dashboard** | The trade desk: three checks before a trade. *Direction forecasts* give, for BTC, ETH and the most traded coins, the probability that the price is higher in 4 hours, 24 hours and 3 days, the size of move to expect, and whether forecasts that confident paid after costs when tested on months the model had not seen. *Market backdrop* scores eleven gauges (Bitcoin trend, breadth, funding, Fear & Greed, stablecoin supply, the dollar, stocks, yields, VIX) and shows what followed each kind of backdrop before. *Event risk* lists the Fed decisions, inflation and jobs reports and options expiries ahead with how far prices moved around past ones. A trade planner sizes a position from the loss you accept. Below, the one-minute signals of a trained run. Nothing places orders. |
+| **1 Data Download** | *Bars for the four steps* fetches one-minute bars for Bitcoin and the coins you choose from the Binance public data archive (two years for a dozen coins: about 400 MB, ten minutes). Further down, the research data sets of the paper study and the *Market Universe* screen, which ranks every coin trading against USDT and saves the candles of the coins you tick as CSV. |
+| **2 Analysis** | The study. For the coins, period and timeframes you choose (5m, 15m, 30m, 1h bars built from the one-minute bars) it finds every *impact*, a Bitcoin bar of at least 2.5 times its usual move, and measures what each coin did in that bar and over the next 1 to 24 bars. Saved studies are listed; training starts from one of them. |
+| **3 Training** | Takes a saved study. Sorts every case into 16 named patterns per timeframe (the coin lags, keeps pace, overshoots or goes the other way; Bitcoin makes a new extreme, an outsized move on heavy volume, moves with or against its trend), trades each pattern on months it was not fitted to, and ranks them best first. A model per timeframe learns the probability that the coin goes on in Bitcoin's direction. Tick the patterns to carry into the backtest. |
+| **4 Backtest** | Takes the ticked patterns of a training. For each one it searches 2,400 trade plans (buy or sell, stop-loss, three take-profit levels, holding time, stop moved to the entry or not, with or without the model's backing) and tests the result walk-forward on the one-minute path. One click tests each pattern on every timeframe. The result is a saved strategy. |
+| **5 Live Dashboard** | Takes a saved strategy and the timeframes to watch. *Signals* shows Bitcoin against the impact threshold, and for every coin that shows one of the strategy's patterns a BUY or SELL with its probability, entry, stop and three targets as prices, followed bar by bar; a trade plan sizes the position; a board lists the chance of a rise for every coin after the last impact. *Market context* holds the backdrop gauges, the event calendar and the longer-horizon forecasts of the trade desk. Nothing places orders. |
+| **Paper study** | The one-minute strategy of the paper, apart from the four steps: lag analysis by market regime, training of the entry and hold models, the backtest with realistic fills, exit rules and controls, and the one-minute signals of a trained run. |
 
-For your first run, download a market period under **Research Data Sets**. Use **Lag Analysis** if you want to see which coins followed Bitcoin. In **Training**, select that period under *Market regimes* and press *Start*. When the run finishes, **Training** shows what the models learned and **Backtest** what trading on them would have returned; open **Live Dashboard** to read the saved model’s signals.
+For your first run: in **Data Download** choose coins and *2 years* and press *Download*. In **Analysis** press *Run the study* (half a minute). In **Training** press *Start training* (a minute and a half). Tick patterns in the ranking, open **Backtest** and press *Build and test*. Then open **Live Dashboard**: the strategy you built is read every twenty seconds.
 
-## What the first full run found
+## The four steps
+
+**How they are connected.** A study fixes the coins, the period, the timeframes and the impact threshold. A training is made from one study and carries its id; a strategy is made from one training and carries both ids; the live read-out is made from one strategy. Each is saved under `backend/reports/pipeline/` and listed in its tab, and a document cannot be deleted while something built on it exists.
+
+**How a result is tested.** Everything is entered one minute after the bar closes, so no result assumes a price that was gone when the signal could be seen, and a round-trip cost (0.25% by default) is taken off every trade. The first 120 days only train. After that each 30-day month is scored with what was known before it began: the direction a pattern is traded in, the model, and the trade plan are all picked on earlier months only. A stop and a target touched in the same minute count as the stop. A result has a *tested edge* only if it pays at least half the cost again per trade, by three standard errors (with all trades of a day counted as one observation), in 60% of the test months, over at least 60 days.
+
+**What the first run found** (BTC against ETH, SOL, XRP, BNB, DOGE, LINK, LTC, SUI, PEPE, TRX, NEAR, UNI, ZEC; December 2024 to November 2026; 23,045 impacts, 298,961 cases, 21 test months):
+
+| Bars | Model skill (0.5 = coin flip) | Patterns with a tested edge | Strategies built on the best patterns, per trade after costs |
+|---|---|---|---|
+| 5 minutes | 0.514 | 0 of 16 | −0.20% (2,184 trades) |
+| 15 minutes | 0.510 | 0 of 16 | −0.30% (3,034 trades) |
+| 30 minutes | 0.496 | 0 of 16 | −0.22% (7,447 trades) |
+| 1 hour | 0.520 | 0 of 16 | −0.51% (4,089 trades) |
+
+What this says:
+
+- **For liquid coins, what follows a Bitcoin impact is close to a coin flip.** In the impact bar itself the coins move about 1.3 times as far as Bitcoin. Afterwards the average move is a few hundredths of a percent, and the model cannot tell which coins will go on and which will turn back.
+- **No pattern and no strategy passed the test.** The best pattern, buying after Bitcoin drops with its trend on 30-minute bars, made +0.18% a trade after costs in 14 of 21 months, with a reliability of 1.2 where 3 is required. Repeating the training with a 0.10% cost leaves none either (the same pattern: +0.33%, reliability 2.2).
+- **A stop and three targets do not create an edge.** They change how a trade ends, not whether the signal behind it is right. Picked with hindsight, the best plans break even; picked each month from the months before, they lose about the cost.
+- **The live percentages are honest about it.** The screen shows the probability as forecasts like it turned out in the test, so every signal reads between 45% and 55%, and every signal is marked “no tested edge”.
+- **Where an edge was found** is the 24-hour forecast of the trade desk (below), not the minutes after an impact. The paper study shows why: small coins do follow Bitcoin late, but the move is smaller than the cost of trading it.
+
+The settings are under `pipeline:` in `backend/config/default.yaml` (suggested coins, threshold, cost, test months, the model, the grid of stops, targets and holding times).
+
+## The paper study: what the first full run found
 
 All six regimes, default settings, run on 2026-11-28. Returns are for the out-of-sample week, averaged over the five small-cap coins (QKC, GNO, PIVX, CITY, BIFI).
 
@@ -66,9 +94,9 @@ What this says:
 
 Small differences from the paper's exact numbers are expected: the paper does not state the precise split timestamps or LightGBM settings.
 
-## The trade desk
+## Market context: the trade desk
 
-Open **Live Dashboard** and press *Set up*. It downloads four years of hourly prices for Bitcoin, Ether and the 35 most traded coins from Binance, tests the forecasts and saves the models (about ten minutes, once). After that the page only tops up the hours that closed since.
+Open **Live Dashboard**, select *Market context* and press *Set up*. It downloads four years of hourly prices for Bitcoin, Ether and the 35 most traded coins from Binance, tests the forecasts and saves the models (about ten minutes, once). After that the page only tops up the hours that closed since.
 
 **How a forecast is tested.** One LightGBM model per horizon is trained on every coin at once, from the last hours and days of the coin, of Bitcoin and Ether and of the whole group. It is tested walk-forward: each month is forecast by a model trained only on the data before it. The scored forecasts are sorted into 20 groups from most bearish to most bullish, and a group counts as an edge only if trading it (long if bullish, short if bearish, entering at the next hour's first price) made money after a 0.25% round-trip cost with room to spare, by three standard errors, in at least 60% of the test months. Every forecast made after training is scored again as its horizon passes: that record is the one the models could not have been tuned to.
 
@@ -115,7 +143,7 @@ cd backend
 venv\Scripts\python -m pytest
 ```
 
-About 200 tests, a few minutes, no network needed. They run on a synthetic market in which one coin follows Bitcoin a minute late and another moves with it at once, so the correct answers are known. Among other things they check that:
+About 230 tests, a few minutes, no network needed. They run on a synthetic market in which one coin follows Bitcoin a minute late and another moves with it at once, so the correct answers are known. Among other things they check that:
 
 - features never use the current or a later bar, and changing out-of-sample prices cannot change the thresholds selected;
 - the simulator equals a direct transcription of the paper's equations on random signals;
@@ -123,6 +151,7 @@ About 200 tests, a few minutes, no network needed. They run on a synthetic marke
 - microsecond and millisecond Binance timestamps parse to the same bars, and archive checksums are verified;
 - the Deflated Sharpe Ratio rejects the best of many random strategies and accepts a real one;
 - the trade desk finds a planted one-hour lag and calls it an edge, finds nothing in pure noise, and never lets an input use a bar that closes later;
+- the four steps find a planted six-minute follow-through from study to live signal and call it an edge, find nothing when the coins are unrelated, never let an input see past the close of the impact bar, and resolve a stop and a target in the same minute as the stop;
 - every API route works, including path-traversal attempts on run and file names.
 
 ## How the engine works
@@ -150,7 +179,8 @@ backend/
   routes/
     binance_routes.py     pairs, volumes, chart data
     market_routes.py      live liquidity ranking and the whole-market lead-lag scan
-    desk_routes.py        trade desk: forecasts, market backdrop, events (Live Dashboard)
+    pipeline_routes.py    the four steps: studies, trainings, strategies, live signals
+    desk_routes.py        trade desk: forecasts, market backdrop, events (Live Dashboard, Market context)
     data_routes.py        CSV pair downloads, file list, simple correlations
     research_routes.py    data sets, analysis, backtests, runs, live signals (background jobs)
     training_routes.py    /api/training/* - thin layer over the research jobs
@@ -165,6 +195,9 @@ backend/
     report.py             HTML and CSV reports
     live.py               live read-out of saved models
     market.py             live market screen: liquidity tiers, reaction of every coin to BTC and ETH
+    pipeline/             the four steps: bars.py (one-minute path and the timeframes built from it), events.py
+                          (impacts, inputs, patterns, outcomes), analysis.py (study), training.py (pattern ranking
+                          and the model), builder.py (stop and three targets, walk-forward), live.py, store.py
     desk/                 trade desk: feeds.py (public data sources), bars.py (hourly store), forecast.py
                           (direction models and their walk-forward test), backdrop.py, events.py
     jobs.py, runs.py      background jobs and stored runs for the API
@@ -175,11 +208,14 @@ backend/
   reports/                runs and reports (not in git)
 frontend/
   src/App.jsx             tabs and connection indicator
-  src/pages/              one file per tab: DataDownload, LagAnalysis, Training, Backtest, LiveDashboard
-  src/components/         common/ (shared building blocks), dashboard/, desk/, data/, analysis/, training/, backtest/
+  src/pages/              one file per tab: DataDownload, Study (Analysis), Patterns (Training), Strategies (Backtest),
+                          LiveDashboard, PaperStudy (which hosts LagAnalysis, Training and Backtest of the paper)
+  src/components/         common/ (shared building blocks), pipeline/ (the four steps), desk/, data/, paper/,
+                          dashboard/, analysis/, training/, backtest/ (the paper study)
   src/theme/              colors.js, theme.js (MUI), charts.js (Highcharts), heat.js, typography.js
   src/services/api.js     the only API client
-  src/hooks/, src/utils/  background-job polling, the saved runs shared by Training and Backtest; formatting, labels
+  src/hooks/, src/utils/  background-job polling, the saved studies, trainings and strategies shared by the four
+                          steps, the paper's saved runs; formatting, labels
   scripts/check-colors.mjs  enforces the colour rule below
 documentation/            the blueprint and the paper
 ```
@@ -204,11 +240,16 @@ The HTML report is generated by the backend and has its own colours in `backend/
 - The market backdrop uses fixed rules of thumb, not fitted thresholds. The page shows what followed each backdrop in the stored history; with weekly outcomes that is under two hundred independent observations.
 - BIFI/USDT and PIVX/USDT no longer trade on Binance, so the Live Dashboard leaves them out (`DELISTED` in `backend/crypto_compare/live.py`). Any other coin with no recent bars on Binance is also left out of the Live Dashboard until its bars come back. Research runs still include them, using their historical data from the archive.
 - Background jobs live in the server's memory: restarting the backend forgets running jobs (finished runs stay on disk, and an interrupted run can be resumed by run id from the command line).
+- The four steps test on the coins you choose. Coins chosen because they are large today were not all large two years ago, which flatters past results; none passed anyway.
+- In the backtest a signal is entered one minute after its bar closes and the path is read from one-minute bars. The live read-out follows a trade on bars of its own timeframe, so a stop and a target inside one bar count as the stop: live outcomes of short trades read a little worse than the backtest would score them.
+- A SELL needs a futures or margin account, where fees and funding differ from the spot cost assumed. On a spot account read it as: do not hold this coin now.
+- Signals of one impact are one bet on the market repeated across the coins, not independent bets. The reliability figure allows for that; a position size per signal does not.
 ## Troubleshooting
 
 - **"Disconnected" in the top-right corner**: the backend is not running. Start it with `venv\Scripts\python main.py` in `backend`.
 - **Port already in use**: change `API_PORT` in `backend/.env` and `VITE_API_URL` in `frontend/.env`; the web app's port is in `frontend/vite.config.js`.
 - **"no stored data for …"**: download the regime first (Data Download tab, or `download-data` on the command line).
+- **"no stored one-minute bars for …"** in Analysis: press *Download* beside the message, or use *Bars for the four steps* in the Data Download tab.
 - **Binance errors**: requests are retried automatically; a persistent failure usually means the network blocks `api.binance.com` or `data.binance.vision`.
 
 ## Disclaimer

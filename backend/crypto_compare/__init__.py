@@ -17,9 +17,11 @@ backtest        in-sample threshold search, out-of-sample tests, controls, walk-
 report          HTML / CSV reports
 market          live market screen: liquidity tiers, reaction of every coin to the leaders
 desk            trade desk: market backdrop, event risk, direction forecasts on hourly bars
+pipeline        the four steps: study of Bitcoin impacts, ranked patterns, strategies with a stop and three
+                targets, live signals
 cli             command line interface (``python -m crypto_compare``)
 
 Nothing in this package is trading advice. All results are hypothetical.
 """
 
-__version__ = "1.2.0"
+__version__ = "2.0.0"

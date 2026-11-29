@@ -1,176 +1,207 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  FormControl,
-  Grid,
-  InputLabel,
-  MenuItem,
-  Select,
-  Typography,
+  Alert, Box, Button, Checkbox, FormControl, FormControlLabel, Grid, InputLabel, MenuItem, Select, ToggleButton,
+  ToggleButtonGroup, Typography,
 } from '@mui/material';
-import TrendingUpIcon from '@mui/icons-material/TrendingUp';
-import TrendingDownIcon from '@mui/icons-material/TrendingDown';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import api from '../services/api';
-import { pct, price, thr, utcDateTime } from '../utils/format';
-import { STATUS } from '../utils/status';
+import { useLiveSignals } from '../hooks/useLiveSignals';
+import { usePipeline, usePipelineDocument } from '../hooks/usePipeline';
+import { intFmt, pct, utcDateTime } from '../utils/format';
+import { TF_MINUTES, idTime } from '../utils/pipeline';
 import Loading from '../components/common/Loading';
 import PageHeader from '../components/common/PageHeader';
 import SectionCard from '../components/common/SectionCard';
-import SignalTile from '../components/dashboard/SignalTile';
+import SectionTitle from '../components/common/SectionTitle';
 import TradeDesk from '../components/desk/TradeDesk';
+import ContextStrip from '../components/pipeline/ContextStrip';
+import ImpactBoard from '../components/pipeline/ImpactBoard';
+import ImpactMonitor from '../components/pipeline/ImpactMonitor';
+import SignalCard from '../components/pipeline/SignalCard';
+import SignalPlan from '../components/pipeline/SignalPlan';
+import SignalTable from '../components/pipeline/SignalTable';
+import StrategyTable from '../components/pipeline/StrategyTable';
+import { Trail, lineage } from '../components/pipeline/shared';
 
-const REFRESH_MS = 20000;
+const CLOCK_MS = 15000;
+const running = (signal) => signal.state === 'new' || signal.state === 'open';
+const noop = () => {};
 
-const directionColor = (value) => {
-  if (value > 0) return 'success.main';
-  if (value < 0) return 'error.main';
-  return 'divider';
-};
-
-/** Live read-out of the trained models for the minute that is starting now (paper signals). */
-function LiveDashboard({ connected, onOpenTraining }) {
-  const [runs, setRuns] = useState([]);
-  const [source, setSource] = useState('');
-  const [live, setLive] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [noModels, setNoModels] = useState(false);
-
-  const sources = useMemo(
-    () => runs.flatMap((run) => run.regimes.filter((r) => r.has_models).map((r) => ({
-      value: `${run.run_id}|${r.name}`, run, regime: r, label: `${r.label} — ${run.run_id}`,
-    }))),
-    [runs]
-  );
-  const active = sources.find((s) => s.value === source) || null;
+function Signals({ connected, onNavigate, onContext }) {
+  const { lists, selected, select } = usePipeline('analysis', 'training', 'strategy');
+  const strategies = lists.strategy;
+  const { document: strategy, error: loadError } = usePipelineDocument('strategy', selected.strategy);
+  const [off, setOff] = useState([]);                 // timeframes switched off
+  const [chosen, setChosen] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    api.runs().then((data) => setRuns(data.runs || [])).catch(() => setRuns([]));
+    const timer = setInterval(() => setNow(Date.now()), CLOCK_MS);
+    return () => clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    if (!source && sources.length > 0) setSource(sources[0].value);
-  }, [sources, source]);
+  const built = useMemo(() => (strategy ? strategy.items.filter((item) => item.status === 'ok') : []), [strategy]);
+  const available = useMemo(
+    () => Object.keys(TF_MINUTES).filter((tf) => built.some((item) => item.timeframe === tf)), [built]
+  );
+  const watched = available.filter((tf) => !off.includes(tf));
+  const { live, error, loading, refresh } = useLiveSignals(connected && watched.length ? selected.strategy : '', watched);
+  const chain = lineage(lists, 'strategy', selected.strategy);
 
-  const refresh = useCallback(async () => {
-    const [runId, regime] = source ? source.split('|') : [undefined, undefined];
-    try {
-      const data = await api.liveSignals(runId, regime);
-      setLive(data);
-      setError(data.error || '');
-      setNoModels(false);
-    } catch (e) {
-      if (e.status === 404) {
-        setNoModels(true);
-        setError('');
-      } else {
-        setError(e.message);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [source]);
+  const signals = live ? live.signals.filter((signal) => showAll || signal.passes) : [];
+  const active = signals.filter(running);
+  const earlier = signals.filter((signal) => !running(signal));
+  const picked = signals.find((signal) => signal.id === chosen) || active[0] || null;
+  const itemOf = (signal) => signal && built.find((item) => item.timeframe === signal.timeframe && item.pattern === signal.pattern);
+  const paid = built.filter((item) => item.edge);
+  const best = [...built].filter((item) => item.oos.n > 0).sort((a, b) => (b.oos.t_stat || 0) - (a.oos.t_stat || 0))[0];
 
-  useEffect(() => {
-    if (!connected) return undefined;
-    refresh();
-    const timer = setInterval(refresh, REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [refresh, connected]);
-
-  const leaderReturn = live?.leader_return;
-  const hasLeaderReturn = leaderReturn !== null && leaderReturn !== undefined;
-  const verdict = active ? STATUS[active.regime.status] : null;
+  if (strategies && strategies.length === 0) {
+    return (
+      <Alert severity="info" action={<Button color="inherit" size="small" onClick={() => onNavigate('/backtest')}>Open Backtest</Button>}>
+        There is no strategy to watch yet. The live signals come from a strategy built in the Backtest tab: run a
+        study, train on it, then build a strategy from the patterns you choose.
+      </Alert>
+    );
+  }
+  if (!strategies) return <Loading py={4} />;
 
   return (
     <>
-      <PageHeader title="Live Dashboard">
-        Three checks before a trade: whether any forecast has a <strong>tested edge</strong>, whether the market is
-        helping, and whether an event is about to move prices. Below them, the one-minute signals of the trained run
-        chosen under <strong>Models from</strong>. Everything here is analysis: nothing places orders.
-      </PageHeader>
+      <Trail current="live" {...chain} onNavigate={onNavigate} />
 
+      <SectionCard>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2 }}>
+          <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 380 }, maxWidth: '100%' }}>
+            <InputLabel id="live-strategy">Strategy</InputLabel>
+            <Select labelId="live-strategy" label="Strategy" value={selected.strategy || ''}
+              onChange={(e) => { select('strategy', e.target.value); setOff([]); setChosen(''); }}>
+              {strategies.map((item) => (
+                <MenuItem key={item.id} value={item.id}>
+                  {item.name ? `${item.name} · ` : ''}{idTime(item.id)} · {item.built} patterns · {item.edges} with a tested edge
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+          <Box>
+            <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 0.25 }}>Timeframes watched</Typography>
+            <ToggleButtonGroup size="small" value={watched} aria-label="Timeframes watched"
+              onChange={(event, value) => value.length && setOff(available.filter((tf) => !value.includes(tf)))}>
+              {available.map((tf) => (
+                <ToggleButton key={tf} value={tf} sx={{ minWidth: 52, textTransform: 'none' }}>{tf}</ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+          </Box>
+          <Box sx={{ flexGrow: 1 }} />
+          <Typography variant="caption" color="text.secondary">
+            {live ? `Read ${utcDateTime(live.now_ms)} · refreshes every 20 s` : ''}
+          </Typography>
+          <Button variant="outlined" startIcon={<RefreshIcon />} onClick={refresh}>Refresh</Button>
+        </Box>
+        {strategy && built.length > 0 && (
+          <Alert severity={paid.length ? 'success' : 'warning'} sx={{ mt: 2 }}>
+            {paid.length
+              ? `${paid.length} of this strategy's ${built.length} patterns have a tested edge; their signals are marked.`
+              : `None of this strategy's ${built.length} patterns has a tested edge. The signals below show what it would do; ${best ? `on months not seen, the best pattern made ${pct(best.oos.net, 2)} a trade after costs` : 'in the test no month was worth trading any of them'}. Read them as a monitor, not as recommendations.`}
+          </Alert>
+        )}
+        {strategy && built.length === 0 && (
+          <Alert severity="warning" sx={{ mt: 2 }}>No pattern of this strategy could be built, so it has nothing to watch.</Alert>
+        )}
+        {(error || loadError) && <Alert severity="error" sx={{ mt: 2 }}>{error || loadError}</Alert>}
+        {live && Object.entries(live.errors || {}).map(([tf, message]) => (
+          <Alert severity="warning" sx={{ mt: 2 }} key={tf}>{tf} bars could not be read: {message}</Alert>
+        ))}
+      </SectionCard>
+
+      {loading && <Loading py={4} />}
+      {live && (
+        <>
+          <ImpactMonitor timeframes={live.timeframes} leader={live.leader} now={now} />
+          <ContextStrip connected={connected} onOpen={onContext} />
+
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2, mb: 1.5 }}>
+            <Typography variant="h6" component="h2">Signals now ({active.length})</Typography>
+            <FormControlLabel sx={{ ml: 'auto' }}
+              control={<Checkbox size="small" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />}
+              label="Also show cases the strategy passes on (below the model’s bar)" />
+          </Box>
+          {active.length === 0 ? (
+            <Alert severity="info" sx={{ mb: 3 }}>
+              No signal is running. One appears when a {live.leader} bar reaches the impact threshold and a coin shows
+              one of the strategy&apos;s patterns in that bar. Most bars are quiet: standing aside is the normal state.
+            </Alert>
+          ) : (
+            <Grid container spacing={2} sx={{ mb: 3 }}>
+              {active.map((signal) => (
+                <Grid item xs={12} sm={6} md={4} lg={3} key={signal.id}>
+                  <SignalCard signal={signal} now={now} selected={picked?.id === signal.id} onSelect={setChosen} />
+                </Grid>
+              ))}
+            </Grid>
+          )}
+
+          <SignalPlan signal={picked} item={itemOf(picked)} weights={strategy?.settings.ladder.weights || [0.5, 0.25, 0.25]}
+            costBps={live.strategy.cost_bps} />
+
+          <ImpactBoard timeframes={live.timeframes} leader={live.leader} />
+
+          <SectionCard title="Earlier signals"
+            subtitle="Signals of the last 96 bars of each timeframe, followed bar by bar. A stop and a target touched in the same bar count as the stop.">
+            {live.recent.closed > 0 && (
+              <Typography variant="body2" sx={{ mb: 1.5 }}>
+                {intFmt(live.recent.closed)} have finished: {intFmt(live.recent.wins)} made money, {pct(live.recent.net, 2)} a
+                trade after costs on average. A few dozen trades prove nothing either way; the backtest below is the
+                measure.
+              </Typography>
+            )}
+            <SignalTable signals={earlier} selectedId={picked?.id} onSelect={setChosen} />
+          </SectionCard>
+        </>
+      )}
+
+      {strategy && built.length > 0 && (
+        <SectionCard title="What the backtest said about these patterns"
+          subtitle={`Each row is one pattern of the strategy with the trade plan it uses live, and its result on months that played no part in choosing the plan. Costs: ${pct(strategy.settings.cost_bps / 1e4, 2, false)} a round trip.`}
+          actions={<Button size="small" onClick={() => onNavigate('/backtest')}>Open the backtest</Button>}>
+          <StrategyTable items={strategy.items} openKey="" onOpen={noop} />
+        </SectionCard>
+      )}
+    </>
+  );
+}
+
+/**
+ * Step 4: the chosen strategy read on the bars that have just closed, and the market around it.
+ * Everything here is analysis: nothing places orders.
+ */
+function LiveDashboard({ connected, onNavigate }) {
+  const [view, setView] = useState('signals');
+  return (
+    <>
+      <PageHeader title="Live Dashboard">
+        Choose a strategy built in the <strong>Backtest</strong> tab. When Bitcoin makes an impact, each
+        coin that shows one of the strategy&apos;s patterns gets a <strong>BUY</strong> or <strong>SELL</strong> with
+        the chance the test puts on it, an entry, a stop and three targets. <strong>Market context</strong> holds the
+        backdrop, the event calendar and the longer-horizon forecasts. Nothing here places orders.
+      </PageHeader>
       {!connected && (
         <Alert severity="warning" sx={{ mb: 3 }}>
           The backend is not reachable at {api.baseUrl}. Start it with <code>python main.py</code> in the backend folder.
         </Alert>
       )}
-
-      <TradeDesk connected={connected} />
-
-      {connected && (
-        <Typography variant="h6" component="h2" sx={{ mt: 1, mb: 0.5 }}>One-minute lag signals</Typography>
-      )}
-      {connected && (
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          The paper&apos;s strategy, read live: what the entry and hold models of a trained run say about the minute
-          that is starting. The Backtest tab shows why these are a monitor of the lead-lag effect and not trade signals.
-        </Typography>
-      )}
-
-      {connected && noModels && (
-        <Alert severity="info" sx={{ mb: 3 }}
-          action={onOpenTraining && <Button color="inherit" size="small" onClick={onOpenTraining}>Open training</Button>}>
-          No trained models yet. Download the research data, then start a run in the Training tab; the
-          models it saves are read here.
-        </Alert>
-      )}
-
-      {connected && !noModels && (
+      <ToggleButtonGroup exclusive size="small" value={view} onChange={(event, value) => value && setView(value)}
+        aria-label="View" sx={{ mb: 3 }}>
+        <ToggleButton value="signals" sx={{ textTransform: 'none', px: 2 }}>Signals</ToggleButton>
+        <ToggleButton value="context" sx={{ textTransform: 'none', px: 2 }}>Market context</ToggleButton>
+      </ToggleButtonGroup>
+      {view === 'signals' && connected && <Signals connected={connected} onNavigate={onNavigate} onContext={() => setView('context')} />}
+      {view === 'context' && (
         <>
-          <SectionCard sx={{ borderLeft: 6, borderColor: directionColor(leaderReturn) }}>
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
-              <Box>
-                <Typography variant="body2" color="text.secondary">{live?.leader || 'BTC'} / USDT, last closed minute</Typography>
-                <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 2 }}>
-                  <Typography sx={{ fontSize: 40, fontWeight: 600, lineHeight: 1.2 }}>{price(live?.leader_price)}</Typography>
-                  {hasLeaderReturn && (
-                    <Chip icon={leaderReturn >= 0 ? <TrendingUpIcon /> : <TrendingDownIcon />} label={pct(leaderReturn, 3)}
-                      color={leaderReturn >= 0 ? 'success' : 'error'} sx={{ fontWeight: 600 }} />
-                  )}
-                </Box>
-                <Typography variant="caption" color="text.secondary">
-                  Signals for the minute starting {utcDateTime(live?.as_of_ms)} · refreshes every {REFRESH_MS / 1000} s
-                </Typography>
-              </Box>
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, minWidth: 0, maxWidth: '100%' }}>
-                {sources.length > 0 && (
-                  <FormControl size="small" sx={{ minWidth: { xs: 0, sm: 320 }, width: { xs: '100%', sm: 'auto' }, maxWidth: { xs: '100%', sm: 520 } }}>
-                    <InputLabel id="model-source">Models from</InputLabel>
-                    <Select labelId="model-source" label="Models from" value={source} onChange={(e) => setSource(e.target.value)}>
-                      {sources.map((s) => <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>)}
-                    </Select>
-                  </FormControl>
-                )}
-                <Button variant="outlined" startIcon={<RefreshIcon />} onClick={refresh}>Refresh</Button>
-              </Box>
-            </Box>
-          </SectionCard>
-
-          {active && verdict && active.regime.status !== 'survives' && (
-            <Alert severity={verdict.severity} sx={{ mb: 3 }}>
-              In the backtest these models were trained in ({active.regime.label}), the result was “{verdict.label}”:{' '}
-              {pct(active.regime.paper_return)} with the paper&apos;s fill assumption, but{' '}
-              {pct(active.regime.realistic_return)} with fills at the next bar&apos;s open plus the estimated spread
-              (buy-and-hold {pct(active.regime.bh_return)}). Read these signals as a monitor of the lead-lag effect, not as
-              trade recommendations. Thresholds: entry {thr(active.regime.entry)}, hold {thr(active.regime.hold)}.
-            </Alert>
-          )}
-
-          {error && <Alert severity="error" sx={{ mb: 3 }}>{error}</Alert>}
-          {loading && <Loading py={4} />}
-
-          <Grid container spacing={3}>
-            {(live?.signals || []).map((signal) => (
-              <Grid item xs={12} sm={6} md={4} lg={3} key={signal.symbol}>
-                <SignalTile signal={signal} leader={live.leader} />
-              </Grid>
-            ))}
-          </Grid>
+          <SectionTitle title="Market context and longer-horizon forecasts"
+            note="A separate model on hourly bars: where the market stands, which events are ahead, and for each coin the chance that it is higher in 4 hours, a day or three days. It does not come from the four steps; use it as the background to their signals." />
+          <Box sx={{ mt: 2 }}><TradeDesk connected={connected} /></Box>
         </>
       )}
     </>

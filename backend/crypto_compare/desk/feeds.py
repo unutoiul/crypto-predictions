@@ -73,6 +73,11 @@ def klines(pair: str, interval: str, start_ms: int, end_ms: int) -> list[list[An
     return out
 
 
+def recent_klines(pair: str, interval: str, limit: int) -> list[list[Any]] | None:
+    """The latest ``limit`` klines of ``pair``, oldest first (the last one may still be forming); ``None`` for an unknown pair."""
+    return _get(f"{_spot_base()}/klines", {"symbol": pair, "interval": interval, "limit": int(limit)}, missing_ok=True)
+
+
 def tickers_24h() -> list[dict[str, Any]]:
     return _get(f"{_spot_base()}/ticker/24hr")
 

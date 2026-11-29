@@ -389,8 +389,12 @@ def import_csv(path: str | Path, *, store: Path | None = None) -> dict:
 
 
 # --------------------------------------------------------------------------- loading
-def load_klines(symbol: str, start: Any, end: Any, *, store: Path | None = None) -> pl.DataFrame:
-    """Stored klines for ``symbol`` with open time in [start 00:00, end 24:00) UTC."""
+def load_klines(symbol: str, start: Any, end: Any, *, store: Path | None = None,
+                columns: tuple[str, ...] | None = None) -> pl.DataFrame:
+    """Stored klines for ``symbol`` with open time in [start 00:00, end 24:00) UTC.
+
+    ``columns`` limits what is read (``open_time`` must be among them); the default is every stored column.
+    """
     pair = pair_symbol(symbol)
     sym_dir = (store or store_dir()) / pair
     start_d, end_d = parse_date(start), parse_date(end)
@@ -405,11 +409,67 @@ def load_klines(symbol: str, start: Any, end: Any, *, store: Path | None = None)
     return (
         pl.scan_parquet(files)
         .filter((pl.col("open_time") >= lo) & (pl.col("open_time") < hi))
-        .select(STORE_COLUMNS)
+        .select(list(columns) if columns else STORE_COLUMNS)
         .unique(subset=["open_time"], keep="last")
         .sort("open_time")
         .collect()
     )
+
+
+def read_columns(symbol: str, start: Any, end: Any, columns: tuple[str, ...], *,
+                 store: Path | None = None) -> dict[str, np.ndarray]:
+    """Stored bars of ``symbol`` in [start 00:00, end 24:00) UTC as plain arrays, oldest first.
+
+    Reads one month file at a time and keeps nothing but the arrays, which costs a fraction of
+    the memory of the query in ``load_klines``: what the pipeline needs for a year of minutes.
+    ``open_time`` is always returned.
+    """
+    pair = pair_symbol(symbol)
+    sym_dir = (store or store_dir()) / pair
+    start_d, end_d = parse_date(start), parse_date(end)
+    lo, hi = date_to_ms(start_d), date_to_ms(end_d) + MS_PER_DAY
+    names = ["open_time"] + [c for c in columns if c != "open_time"]
+    parts: dict[str, list[np.ndarray]] = {name: [] for name in names}
+    for year, month in iter_months(start_d, end_d):
+        path = _month_file(sym_dir, pair, f"{year:04d}-{month:02d}")
+        if not path.exists():
+            continue
+        frame = pl.read_parquet(path, columns=names)
+        ts = frame["open_time"].to_numpy()
+        keep = (ts >= lo) & (ts < hi)
+        for name in names:
+            parts[name].append(np.array(frame[name].to_numpy()[keep]))   # a copy: the frame can be dropped
+        del frame
+    out = {name: (np.concatenate(chunks) if chunks else np.empty(0, dtype=np.int64 if name == "open_time" else np.float64))
+           for name, chunks in parts.items()}
+    ts = out["open_time"]
+    if len(ts) > 1 and not np.all(np.diff(ts) > 0):   # overlapping files: keep the last bar of each minute, in order
+        _, last = np.unique(ts[::-1], return_index=True)
+        order = len(ts) - 1 - last
+        out = {name: values[order] for name, values in out.items()}
+    return out
+
+
+def span(symbols: list[str], start: Any, end: Any, *, store: Path | None = None) -> dict[str, tuple[int, int] | None]:
+    """Open time of the first and last stored bar of each symbol inside [start, end]; ``None`` when nothing is stored."""
+    start_d, end_d = parse_date(start), parse_date(end)
+    lo, hi = date_to_ms(start_d), date_to_ms(end_d) + MS_PER_DAY
+    out: dict[str, tuple[int, int] | None] = {}
+    for sym in dict.fromkeys(base_asset(s) for s in symbols):
+        pair = pair_symbol(sym)
+        sym_dir = (store or store_dir()) / pair
+        files = [f for f in (_month_file(sym_dir, pair, f"{y:04d}-{m:02d}") for y, m in iter_months(start_d, end_d))
+                 if f.exists()]
+        out[sym] = None
+        if files:
+            row = (pl.scan_parquet(files)
+                   .filter((pl.col("open_time") >= lo) & (pl.col("open_time") < hi))
+                   .select(pl.col("open_time").min().alias("first"), pl.col("open_time").max().alias("last"),
+                           pl.len().alias("bars"))
+                   .collect())
+            if row["bars"][0]:
+                out[sym] = (int(row["first"][0]), int(row["last"][0]))
+    return out
 
 
 @dataclass

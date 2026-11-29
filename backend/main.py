@@ -15,7 +15,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 import auth
 from crypto_compare import __version__ as ENGINE_VERSION
-from routes import binance_routes, data_routes, desk_routes, market_routes, research_routes, training_routes
+from routes import (binance_routes, data_routes, desk_routes, market_routes, pipeline_routes, research_routes,
+                    training_routes)
 
 # Configure logging
 logging.basicConfig(level=getattr(logging, settings.LOG_LEVEL, logging.INFO),
@@ -61,6 +62,7 @@ app.include_router(training_routes.router, prefix="/api/training", tags=["Traini
 app.include_router(data_routes.router, prefix="/api/data", tags=["Data"])
 app.include_router(research_routes.router, prefix="/api/research", tags=["Research"])
 app.include_router(desk_routes.router, prefix="/api/desk", tags=["Desk"])
+app.include_router(pipeline_routes.router, prefix="/api/pipeline", tags=["Pipeline"])
 
 
 @app.get("/", tags=["Root"])
@@ -75,6 +77,8 @@ async def root():
             "health": "/api/health",
             "binance": "/api/pairs, /api/pairs/high-volume, /api/pairs/{symbol}, /api/chart/{symbol}",
             "market": "/api/market/universe, /api/market/scan",
+            "pipeline": "/api/pipeline/options, /api/pipeline/analyses, /api/pipeline/trainings, "
+                        "/api/pipeline/strategies, /api/pipeline/live",
             "desk": "/api/desk/forecast, /api/desk/train, /api/desk/backdrop, /api/desk/events",
             "data": "/api/data/download, /api/data/list, /api/data/correlations, /api/data/delete",
             "research": "/api/research/regimes, /api/research/download, /api/research/analyze, "

@@ -9,7 +9,7 @@ function Backtest() {
   const { runs, listed, runId, select, results, loadingRun, error, regime, selectRegime } = useRuns();
   return (
     <>
-      <PageHeader title="Backtest">
+      <PageHeader title="Backtest of the one-minute strategy">
         Choose a run under <strong>Saved run</strong>. Its models are traded over the week they were not trained on:
         first as the paper assumes, then with realistic fills, different exit rules and the signal removed. The
         charts show where the result holds and where it disappears.

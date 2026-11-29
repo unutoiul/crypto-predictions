@@ -7,20 +7,24 @@ import ShowChartIcon from '@mui/icons-material/ShowChart';
 import { theme } from './theme/theme';
 import LiveDashboard from './pages/LiveDashboard';
 import DataDownload from './pages/DataDownload';
-import LagAnalysis from './pages/LagAnalysis';
-import Training from './pages/Training';
-import Backtest from './pages/Backtest';
+import Study from './pages/Study';
+import Patterns from './pages/Patterns';
+import Strategies from './pages/Strategies';
+import PaperStudy from './pages/PaperStudy';
 import ActivityLogPanel from './components/common/ActivityLogPanel';
 import WorkflowTabs, { tabId } from './components/common/WorkflowTabs';
+import { PipelineProvider } from './hooks/usePipeline';
 import { RunsProvider } from './hooks/useRuns';
 import api from './services/api';
 
+// The four steps after the download read each other's results; the paper study stands apart from them.
 const TABS = [
   { path: '/download', label: 'Data Download', shortLabel: 'Get data', Page: DataDownload },
-  { path: '/analysis', label: 'Lag Analysis', shortLabel: 'Study lag', Page: LagAnalysis },
-  { path: '/training', label: 'Training', shortLabel: 'Train', Page: Training },
-  { path: '/backtest', label: 'Backtest', shortLabel: 'Test', Page: Backtest },
-  { path: '/live', label: 'Live Dashboard', shortLabel: 'Live signals', Page: LiveDashboard },
+  { path: '/analysis', label: 'Analysis', shortLabel: 'Study', Page: Study },
+  { path: '/training', label: 'Training', shortLabel: 'Train', Page: Patterns },
+  { path: '/backtest', label: 'Backtest', shortLabel: 'Test', Page: Strategies },
+  { path: '/live', label: 'Live Dashboard', shortLabel: 'Live', Page: LiveDashboard },
+  { path: '/paper', label: 'Paper study', shortLabel: 'Paper', Page: PaperStudy, extra: true },
 ];
 const HEALTH_INTERVAL_MS = 10000;
 
@@ -79,7 +83,8 @@ function App() {
   const [currentTab, setCurrentTab] = useState(getTabFromPath);
   const [activityLogs, setActivityLogs] = useState([]);
   const [logOpen, setLogOpen] = useState(false);
-  const nextTab = TABS[TABS.indexOf(currentTab) + 1];
+  const following = TABS[TABS.indexOf(currentTab) + 1];
+  const nextTab = following && !following.extra && !currentTab.extra ? following : null;
   const Page = currentTab.Page;
 
   useEffect(() => {
@@ -126,11 +131,11 @@ function App() {
 
         <Container maxWidth="xl" id="workflow-panel" role="tabpanel" aria-labelledby={tabId(currentTab.path)}
           sx={{ pt: 4, pb: nextTab ? 8 : 4 }}>
-          <RunsProvider>
-            {Page === LiveDashboard
-              ? <LiveDashboard connected={connected} onOpenTraining={() => openTab('/training')} />
-              : <Page onAddLog={addLog} />}
-          </RunsProvider>
+          <PipelineProvider>
+            <RunsProvider>
+              <Page onAddLog={addLog} onNavigate={openTab} connected={connected} />
+            </RunsProvider>
+          </PipelineProvider>
           {nextTab && (
             <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 3 }}>
               <Button variant="outlined" endIcon={<ArrowForwardIcon />} onClick={() => openTab(nextTab.path)}

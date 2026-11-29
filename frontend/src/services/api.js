@@ -60,6 +60,8 @@ const post = (path, body) =>
 
 const remove = (path) => request(path, { method: 'DELETE' });
 
+const PIPELINE_PATH = { analysis: 'analyses', training: 'trainings', strategy: 'strategies' };
+
 /** Download one pair to CSV, forwarding the server's progress lines to `onLog`. */
 function downloadPair(symbol, { interval, startDate, endDate }, onLog) {
   const params = new URLSearchParams({ interval, start_date: startDate, end_date: endDate });
@@ -138,6 +140,22 @@ export const api = {
     const query = params.toString();
     return request(`/api/research/signals/live${query ? `?${query}` : ''}`);
   },
+  // The pipeline: study -> training -> strategy -> live. `kind` is 'analysis', 'training' or 'strategy'.
+  pipelineOptions: () => request('/api/pipeline/options'),
+  pipelineCoverage: (coins, start, end) => {
+    const params = new URLSearchParams({ coins: coins.join(','), start, end });
+    return request(`/api/pipeline/coverage?${params}`);
+  },
+  pipelineList: (kind) => request(`/api/pipeline/${PIPELINE_PATH[kind]}`).then((data) => data[PIPELINE_PATH[kind]] || []),
+  pipelineGet: (kind, id) => request(`/api/pipeline/${PIPELINE_PATH[kind]}/${encodeURIComponent(id)}`),
+  pipelineDelete: (kind, id) => remove(`/api/pipeline/${PIPELINE_PATH[kind]}/${encodeURIComponent(id)}`),
+  pipelineStart: (kind, body) => post(`/api/pipeline/${PIPELINE_PATH[kind]}`, body),
+  pipelineLive: (strategyId, timeframes) => {
+    const params = new URLSearchParams({ strategy_id: strategyId });
+    if (timeframes && timeframes.length) params.set('timeframes', timeframes.join(','));
+    return request(`/api/pipeline/live?${params}`);
+  },
+
   // Trade desk (Live Dashboard)
   deskForecast: () => request('/api/desk/forecast'),
   deskBackdrop: () => request('/api/desk/backdrop'),
