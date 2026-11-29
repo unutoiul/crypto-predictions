@@ -8,18 +8,57 @@ import requests
 from requests.exceptions import ReadTimeout, Timeout, ConnectionError
 from datetime import datetime
 import logging
-import os
 import csv
 import json
 from pathlib import Path
+import pandas as pd
+
+from http_client import session as http
+from settings import BINANCE_API_BASE, DATA_DIR
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-BINANCE_API_BASE = os.getenv("BINANCE_API_BASE", "https://api.binance.com/api/v3")
-# Use absolute path based on this file's location
-DATA_DIR = Path(__file__).parent.parent / "data"
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+def _find_latest_file(symbol: str, interval: str | None = None):
+    symbol_prefix = f"{symbol.upper()}-USDT_"
+    candidates = []
+    for file in DATA_DIR.glob("*.csv"):
+        if not file.stem.upper().startswith(symbol_prefix):
+            continue
+        parts = file.stem.split('_')
+        if len(parts) < 2:
+            continue
+        file_interval = parts[1]
+        if interval and file_interval != interval:
+            continue
+        candidates.append(file)
+    if not candidates:
+        return None
+    return max(candidates, key=lambda p: p.stat().st_mtime)
+
+
+def _resolve_file_by_name(filename: str):
+    if not filename:
+        return None
+    candidate = (DATA_DIR / filename).resolve()
+    if candidate.parent != DATA_DIR.resolve():
+        return None
+    if not candidate.exists() or candidate.suffix.lower() != '.csv':
+        return None
+    return candidate
+
+
+def _load_returns(file_path: Path):
+    df = pd.read_csv(file_path, usecols=['timestamp', 'close'])
+    df = df.dropna()
+    df['timestamp'] = pd.to_numeric(df['timestamp'], errors='coerce')
+    df['close'] = pd.to_numeric(df['close'], errors='coerce')
+    df = df.dropna()
+    df = df.sort_values('timestamp')
+    df = df.set_index('timestamp')
+    returns = df['close'].pct_change().dropna()
+    return returns
 
 
 @router.get("/download/{symbol}")
@@ -84,7 +123,7 @@ async def download_data(
                 if chunk_end is not None:
                     params['endTime'] = chunk_end
 
-                response = requests.get(
+                response = http.get(
                     f'{BINANCE_API_BASE}/klines',
                     params=params,
                     timeout=30
@@ -270,7 +309,7 @@ def download_data_stream(
                     if chunk_end is not None:
                         params['endTime'] = chunk_end
 
-                    response = requests.get(
+                    response = http.get(
                         f'{BINANCE_API_BASE}/klines',
                         params=params,
                         timeout=30
@@ -450,17 +489,92 @@ async def list_downloaded_data():
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/correlations")
+async def get_correlations(
+    base: str | None = Query(None, description="Base symbol, e.g. BTC"),
+    alts: str | None = Query(None, description="Comma-separated alt symbols"),
+    base_file: str | None = Query(None, description="Base filename from /api/data/list"),
+    alt_files: str | None = Query(None, description="Comma-separated alt filenames"),
+    interval: str | None = Query(None, description="Optional interval filter, e.g. 1m")
+):
+    """Compute correlations between a base symbol and alt symbols from downloaded CSV files."""
+    base_file_path = None
+    alt_file_paths = []
+
+    if base_file:
+        base_file_path = _resolve_file_by_name(base_file)
+        if not base_file_path:
+            raise HTTPException(status_code=404, detail="Base file not found")
+    elif base:
+        base_symbol = base.upper()
+        base_file_path = _find_latest_file(base_symbol, interval)
+        if not base_file_path:
+            raise HTTPException(status_code=404, detail=f"No data file found for {base_symbol}")
+    else:
+        raise HTTPException(status_code=400, detail="Base symbol or base file is required")
+
+    if alt_files:
+        alt_file_paths = [
+            _resolve_file_by_name(name.strip())
+            for name in alt_files.split(',')
+            if name.strip()
+        ]
+        alt_file_paths = [path for path in alt_file_paths if path]
+    elif alts:
+        alt_symbols = [symbol.strip().upper() for symbol in alts.split(',') if symbol.strip()]
+        alt_file_paths = [
+            _find_latest_file(symbol, interval)
+            for symbol in alt_symbols
+        ]
+        alt_file_paths = [path for path in alt_file_paths if path]
+
+    if not alt_file_paths:
+        raise HTTPException(status_code=400, detail="No alt symbols or files provided")
+
+    try:
+        base_returns = _load_returns(base_file_path)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to load base data: {e}")
+
+    correlations = []
+    for alt_file in alt_file_paths:
+        try:
+            alt_returns = _load_returns(alt_file)
+        except Exception:
+            continue
+
+        merged = pd.concat([base_returns, alt_returns], axis=1, join='inner').dropna()
+        if merged.shape[0] < 2:
+            corr_value = None
+        else:
+            corr_value = float(merged.iloc[:, 0].corr(merged.iloc[:, 1]))
+
+        alt_symbol = alt_file.stem.split('_')[0].split('-')[0]
+        correlations.append({
+            'symbol': alt_symbol,
+            'correlation': corr_value,
+            'base_points': int(base_returns.shape[0]),
+            'alt_points': int(alt_returns.shape[0]),
+            'overlap_points': int(merged.shape[0])
+        })
+
+    return {
+        'interval': interval,
+        'correlations': correlations
+    }
+
+
 @router.delete("/delete/{filename}")
 async def delete_data(filename: str):
     """Delete a downloaded data file by filename"""
+    # Only CSV files directly inside the data folder can be deleted (no path traversal).
+    target = _resolve_file_by_name(filename)
+    if target is None:
+        raise HTTPException(status_code=404, detail="File not found")
     try:
-        filename = DATA_DIR / filename
-        if filename.exists():
-            filename.unlink()
-            logger.info(f"🗑️ Deleted {filename}")
-            return {'success': True, 'message': f'Deleted {filename.name}'}
-        else:
-            raise HTTPException(status_code=404, detail="File not found")
+        target.unlink()
+        logger.info(f"Deleted {target}")
+        return {'success': True, 'message': f'Deleted {target.name}'}
     except Exception as e:
         logger.error(f"Error deleting data: {e}")
         raise HTTPException(status_code=500, detail=str(e))

@@ -1,271 +1,170 @@
-# Real-Time Cryptocurrency Correlation System
+# Crypto Correlation System
 
-A machine learning system that monitors Bitcoin (BTC) price movements in real-time and predicts the probability that altcoins will follow BTC's direction, with fake breakout detection.
+A local web app and command-line tool for studying how Bitcoin's price moves spread to altcoins, and for testing whether that can be traded.
 
-## 🚀 Features
+It implements the research engine described in `documentation/Crypto Currency Compare_ Implementation Blueprint.pdf`, which is based on Kurihara & Matsumoto (2026), *Price Transmission from Bitcoin to Altcoins: High-Frequency Evidence and Implications for Trading Strategy* (also in `documentation/`). The paper reports that small, thinly traded altcoins react to Bitcoin about a minute late, and that a simple machine-learning strategy exploiting this beats buy-and-hold by a wide margin. This project reproduces that result and then checks how much of it survives realistic trading conditions.
 
-- **Real-Time BTC Monitoring**: WebSocket streaming from Binance (100ms-1s updates)
-- **Instant Signal Generation**: <200ms latency from BTC movement to signal
-- **ML-Powered Predictions**: Random Forest/XGBoost models for direction prediction
-- **Fake Breakout Detection**: Identifies bull traps and bear traps with probability scores
-- **Material-UI Dashboard**: Professional dark theme optimized for crypto trading
-- **Highcharts Visualizations**: Interactive charts with breakout indicators
-- **20 Altcoins Tracked**: ETH, BNB, XRP, ADA, SOL, DOGE, and more
+Everything here is research software. Nothing places orders, and nothing in it is trading advice.
 
-## 📋 System Requirements
+## Quick start (Windows)
 
-- Python 3.8+
-- Node.js 18+
-- 4GB RAM minimum (8GB recommended)
-- Internet connection for Binance API
+Requirements: Python 3.12, Node.js 18 or later, an internet connection for Binance data.
 
-## 🛠️ Installation
+```
+setup.bat      installs the Python and Node dependencies and runs the tests
+start.bat      starts the backend (port 8000) and the web app (port 3000), then opens the browser
+```
 
-### Backend Setup
+Or by hand, in two terminals:
 
-```bash
+```
 cd backend
-
-# Create virtual environment
 python -m venv venv
-
-# Activate virtual environment
-# Windows:
-venv\Scripts\activate
-# Linux/Mac:
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
+venv\Scripts\python -m pip install -r requirements.txt
+venv\Scripts\python main.py                 # API on http://localhost:8000  (docs at /docs)
 ```
 
-### Frontend Setup
-
-```bash
+```
 cd frontend
-
-# Install dependencies
 npm install
+npm run dev                                 # web app on http://localhost:3000
 ```
 
-## 📊 Training Models
+## Using the web app
 
-Before running the system, you need to train the ML models:
+The tabs follow the workflow from left to right.
 
-```bash
+| Tab | What it does |
+|---|---|
+| **Data Download** | *Research Data Sets* fetches one-minute bars for the six market regimes of the paper from the Binance public data archive (about 90 MB, a couple of minutes). Below it, the original pair downloader saves any pair as CSV. |
+| **Lag Analysis** | For a regime: cross-correlation of each coin with Bitcoin at lags of −5 to +5 minutes, Granger causality tests in both directions, and each coin's response to a Bitcoin shock. Shows which coins react at once and which react late. |
+| **Training & Backtest** | Trains the entry and hold models on the first weeks of a regime, picks the thresholds, and tests the frozen strategy on the final week. Reports the result under the paper's assumptions and under realistic fills, overfitting statistics, control experiments and alternative exit rules. Each run also produces a standalone HTML report and CSV files. |
+| **Live Dashboard** | Reads the saved models against the latest closed one-minute bars from Binance and shows what the strategy would do for the minute starting now. Paper signals only. |
+
+First use: open **Data Download**, press *Download missing*, then go to **Training & Backtest**, select a regime and press *Start*. One regime takes under a minute; all six take about five.
+
+## What the first full run found
+
+All six regimes, default settings, run on 2026-11-28. Returns are for the out-of-sample week, averaged over the five small-cap coins (QKC, GNO, PIVX, CITY, BIFI).
+
+| Regime | Thresholds found (entry / hold) | Thresholds in the paper | Buy-and-hold | Lag strategy, paper's fill assumption | Lag strategy, realistic fills |
+|---|---|---|---|---|---|
+| Bull (Feb–Mar 2024) | 0.0000 / −0.0001 | 0.0000 / −0.0001 | +9.4% | +120.8% | −21.7% |
+| Bear (Jun–Jul 2024) | 0.0000 / −0.0001 | not reported | +6.4% | +61.5% | −35.8% |
+| Sideways (Aug–Sep 2024) | 0.0000 / −0.0001 | 0.0001 / −0.0001 | +8.3% | +37.2% | −23.7% |
+| Crash (Jan–Mar 2025) | 0.0001 / −0.0001 | 0.0000 / −0.0001 | −12.8% | +59.4% | −51.8% |
+| Bull, appendix (Oct–Nov 2024) | 0.0000 / −0.0001 | 0.0002 / −0.0001 | +4.1% | +53.5% | −36.3% |
+| Bear, appendix (Apr–May 2024) | 0.0000 / −0.0001 | 0.0001 / −0.0001 | −9.2% | +65.1% | −42.1% |
+
+What this says:
+
+- **The paper's statistics reproduce.** Granger F-statistics for the bull regime match the published table to the first decimal (for example Bitcoin → QKC 706.6 here, 706.5 in the paper). The hold threshold is −0.0001 in every regime, as published, and entry thresholds are at or one grid step from the published ones. Per-coin returns for the two appendix regimes, evaluated at the paper's thresholds, land close to the published tables (bear appendix: QKC +110% vs +116%, BIFI +94% vs +96%, PIVX +65% vs +69%, ETH −21% vs −17%).
+- **The result is not a data-mining accident.** Deflated Sharpe Ratio 1.00 and probability of backtest overfitting 0% in every regime. Trained on random labels the strategy returns between −7% and +4%. With Bitcoin's returns shifted in time most of the edge goes (−5% to +11% in five regimes); in the bear regime +31% remains, about what the coin's own previous-minute return gives by itself.
+- **Ethereum leads as well as Bitcoin does.** Using Ethereum's previous-minute return in place of Bitcoin's gives a higher out-of-sample return in all six regimes, which supports the paper's remark that Ethereum may matter as much.
+- **It does not survive realistic fills.** The paper assumes each order fills at the closing price of the minute that produced the signal. For these coins that price is often stale: depending on the coin and regime, 3–16% of their minutes contain no trade at all. Filling at the first trade of the next minute and paying an estimated half-spread turns every regime negative. "Realistic" here still uses one-minute bars; whether a faster trader with order-book data could keep part of the edge is not tested.
+
+Small differences from the paper's exact numbers are expected: the paper does not state the precise split timestamps or LightGBM settings.
+
+## Command line
+
+Run from the `backend` folder with the virtual environment's Python.
+
+```
+venv\Scripts\python -m crypto_compare regimes
+venv\Scripts\python -m crypto_compare download-data --all-regimes
+venv\Scripts\python -m crypto_compare analyze-stats --regime bull
+venv\Scripts\python -m crypto_compare train --regimes bull crash
+venv\Scripts\python -m crypto_compare train --all-regimes --selection validation --features extended
+venv\Scripts\python -m crypto_compare simulate --symbol QKC --regime bull --params entry=0.0 hold=-0.0001 --execution next_open_spread
+venv\Scripts\python -m crypto_compare walk-forward --start 2024-02-25 --end 2024-05-01 --download
+venv\Scripts\python -m crypto_compare benchmark -n 100
+venv\Scripts\python -m crypto_compare runs
+venv\Scripts\python -m crypto_compare report --run <run id>
+```
+
+`--help` on any command lists its options. Results are written to `backend/reports/<run id>/` (`report.html`, CSV tables, `results.json`, saved models). Reusing a `--run-id` resumes an interrupted run from its checkpoints.
+
+## Tests
+
+```
 cd backend
-python ../scripts/train_models.py
+venv\Scripts\python -m pytest
 ```
 
-This will:
+About 150 tests, under a minute, no network needed. They run on a synthetic market in which one coin follows Bitcoin a minute late and another moves with it at once, so the correct answers are known. Among other things they check that:
 
-1. Download 90 days of historical data for BTC and all altcoins
-2. Engineer features (RSI, MACD, correlations, etc.)
-3. Train direction and fake breakout models for each coin
-4. Save models to `./models/` directory
+- features never use the current or a later bar, and changing out-of-sample prices cannot change the thresholds selected;
+- the simulator equals a direct transcription of the paper's equations on random signals;
+- the Granger, VAR and impulse-response code agrees with statsmodels;
+- microsecond and millisecond Binance timestamps parse to the same bars, and archive checksums are verified;
+- the Deflated Sharpe Ratio rejects the best of many random strategies and accepts a real one;
+- every API route works, including path-traversal attempts on run and file names.
 
-**Training Time**: ~30-60 minutes for 20 altcoins
+## How the engine works
 
-## 🚦 Running the System
+1. **Data.** One-minute klines per symbol and month from `data.binance.vision`, checked against the published SHA-256, stored as Parquet under `backend/data/binance_spot_1m/` with a manifest recording source and download time. Symbols are aligned on the bars Binance actually published; a minute a coin did not print is carried forward with zero volume and flagged.
+2. **Features and labels.** For each coin, the inputs for minute *t* are Bitcoin's and the coin's log returns in minute *t−1*. Two labels: does the coin's return in minute *t* exceed the entry threshold, and does it exceed the hold threshold.
+3. **Models.** Two LightGBM classifiers per coin (default settings, fixed seed).
+4. **Strategy.** When flat, buy if the entry model says yes. When holding, keep holding while the hold model says yes. A fee of 0.02% is charged on every trade.
+5. **Threshold search.** A 4 × 4 grid of entry and hold thresholds; the pair with the highest average in-sample return across the small caps is used for the out-of-sample week. An embargo of a few minutes separates the two periods.
+6. **Checks.** Deflated Sharpe Ratio and probability of backtest overfitting across all 16 pairs; five control experiments (Bitcoin shifted in time, random labels, the coin's own return only, Bitcoin's return only, Ethereum as leader); execution scenarios (next-open fill, estimated spread, one-minute delay, order size against the minute's volume); eight exit rules (time-based, take-profit and stop-loss, ATR barriers, trailing stop, partial exits).
 
-### 1. Start the Backend API
+## Configuration
 
-```bash
-cd backend
-python api/main.py
-```
+`backend/config/default.yaml` holds every setting with comments: coins, fee, threshold grid, split, model, controls, execution scenarios, exit rules, regimes. To change something, copy the keys you need into your own file and pass it with `--config` (see `config/example_config.yaml`), or set the `CC_CONFIG` environment variable to make the web API use it.
 
-The API will start on `http://localhost:8000`
+Other environment variables: `BINANCE_API_BASE`, `API_PORT` (in `backend/.env`), `CC_DATA_DIR`, `CC_REPORTS_DIR`, and `CC_DISABLE_NUMBA=1` to run the simulators without Numba.
 
-### 2. Start the Frontend
-
-```bash
-cd frontend
-npm run dev
-```
-
-The dashboard will be available at `http://localhost:5173`
-
-## 📡 API Endpoints
-
-### REST Endpoints
-
-- `GET /api/status` - System status and active coins
-- `GET /api/correlations/current` - Current correlation coefficients
-- `GET /api/signals/latest` - Latest signals for all coins
-- `GET /api/model/performance` - Model accuracy metrics
-- `GET /api/prices/current` - Current prices for all coins
-
-### WebSocket Endpoints
-
-- `ws://localhost:8000/ws/signals` - Real-time signal stream (main endpoint)
-- `ws://localhost:8000/ws/prices` - Raw price stream for charts
-
-## 🎯 How It Works
-
-### Signal Generation Flow
+## Project layout
 
 ```
-1. BTC Movement Detected (>0.1% in 10 seconds)
-   ↓ <10ms
-2. Extract Features (correlation, volatility, volume)
-   ↓ <50ms
-3. Batch Prediction (all altcoin models simultaneously)
-   ↓ <100ms
-4. Broadcast via WebSocket
-   ↓ <50ms
-5. React Frontend Updates (signal cards animate)
-
-Total Latency: 100-200ms
+backend/
+  main.py                 FastAPI app (start here)
+  settings.py             environment / .env loading
+  http_client.py          shared HTTP session with retries for Binance calls
+  routes/
+    binance_routes.py     pairs, volumes, chart data
+    data_routes.py        CSV pair downloads, file list, simple correlations
+    research_routes.py    data sets, analysis, backtests, runs, live signals (background jobs)
+    training_routes.py    /api/training/* - thin layer over the research jobs
+  crypto_compare/         the research engine
+    data_loader.py        download, checksum, Parquet store, aligned panels
+    preprocessing.py      returns, lagged features, labels, ATR, spread estimate
+    stats_analysis.py     cross-correlation, ISI, Granger, VAR, impulse responses
+    ml_model.py           LightGBM wrapper
+    strategy.py           simulators, execution models, exit rules
+    metrics.py            performance, Deflated Sharpe Ratio, PBO
+    backtest.py           threshold search, out-of-sample tests, controls, walk-forward
+    report.py             HTML and CSV reports
+    live.py               live read-out of saved models
+    jobs.py, runs.py      background jobs and stored runs for the API
+    cli.py                command line
+  config/                 default.yaml, example_config.yaml
+  tests/                  pytest suite
+  data/                   downloads (not in git)
+  reports/                runs and reports (not in git)
+frontend/
+  src/App.jsx             tabs and connection indicator
+  src/components/         Dashboard, PairsMonitor, ResearchDatasets, LagAnalysis,
+                          TrainingMonitor, BacktestLab, RunResults, TrainedModels,
+                          DownloadedData, TradingViewWidget, ActivityLogPanel, research/
+  src/services/research.js  API client for the research routes
+documentation/            the blueprint and the paper
 ```
 
-### Signal Output Format
+## Known limits
 
-```json
-{
-  "symbol": "ETH",
-  "probability_up": 0.73,
-  "probability_down": 0.18,
-  "probability_neutral": 0.09,
-  "fake_breakout_probability": 0.25,
-  "breakout_type": "genuine", // or "bull_trap", "bear_trap"
-  "confidence": "high", // high/medium/low
-  "expected_movement": "+0.2%",
-  "signal": "BUY", // BUY/SELL/HOLD
-  "current_price": 2340.5,
-  "timestamp": 1702745123
-}
-```
+- Realistic execution is modelled from one-minute bars (next-bar open, a spread estimated from return autocorrelation, volume-based order limits). Tick-level or order-book simulation is not implemented.
+- The liquidity test in Lag Analysis uses only the downloaded coins; the paper ran it across all ~370 Binance pairs.
+- BIFI/USDT and PIVX/USDT no longer trade on Binance, so the Live Dashboard leaves them out (`DELISTED` in `backend/crypto_compare/live.py`). Research runs still include them, using their historical data from the archive.
+- Background jobs live in the server's memory: restarting the backend forgets running jobs (finished runs stay on disk, and an interrupted run can be resumed by run id from the command line).
+## Troubleshooting
 
-## 🎨 Dashboard Features
+- **"Disconnected" in the top-right corner**: the backend is not running. Start it with `venv\Scripts\python main.py` in `backend`.
+- **Port already in use**: change `API_PORT` in `backend/.env` and `VITE_API_URL` in `frontend/.env`; the web app's port is in `frontend/vite.config.js`.
+- **"no stored data for …"**: download the regime first (Data Download tab, or `download-data` on the command line).
+- **Binance errors**: requests are retried automatically; a persistent failure usually means the network blocks `api.binance.com` or `data.binance.vision`.
 
-### BTC Movement Indicator
+## Disclaimer
 
-- Large card showing current BTC price
-- Percentage change with color coding
-- Movement detection timestamp
-
-### Signal Cards
-
-- Probability bars (UP% and DOWN%)
-- BUY/SELL/HOLD badge with icon
-- **⚠️ Fake Breakout Risk indicator** with color coding:
-  - Green (<20%): Safe
-  - Orange (20-50%): Caution
-  - Red (>50%): High Risk
-- Confidence rating (stars)
-- Expected movement percentage
-- Timestamp
-
-### Controls
-
-- Sort by: Symbol, Probability, Confidence
-- Filter by confidence level
-- Real-time connection status
-
-## ⚙️ Configuration
-
-Edit `backend/config.py` to customize:
-
-```python
-# Tracked altcoins
-TRACKED_ALTCOINS = ['ETH', 'BNB', 'XRP', ...]
-
-# BTC movement threshold
-BTC_MOVEMENT_THRESHOLD = 0.1  # 0.1% in 10 seconds
-
-# Model type
-MODEL_TYPE = 'xgboost'  # or 'random_forest', 'lightgbm'
-
-# Confidence thresholds
-CONFIDENCE_THRESHOLDS = {
-    'high': 0.7,
-    'medium': 0.5,
-    'low': 0.3
-}
-```
-
-## 📈 Model Performance
-
-Models are evaluated on:
-
-- **Directional Accuracy**: Did we predict the right direction?
-- **Fake Breakout F1-Score**: How well do we detect bull/bear traps?
-- **Confidence Calibration**: When we say 80% up, is it actually 80%?
-- **Backtesting**: Simulated profitability on historical data
-
-Typical performance:
-
-- Direction Accuracy: 65-75%
-- Fake Breakout F1: 60-70%
-
-## 🔧 Troubleshooting
-
-### Backend Issues
-
-**Models not found error:**
-
-```bash
-# Train models first
-python scripts/train_models.py
-```
-
-**WebSocket connection fails:**
-
-- Check if port 8000 is available
-- Ensure Binance API is accessible
-- Check firewall settings
-
-### Frontend Issues
-
-**Cannot connect to backend:**
-
-- Verify backend is running on port 8000
-- Check CORS settings in `backend/api/main.py`
-- Update API_BASE_URL in frontend if needed
-
-**No signals appearing:**
-
-- Wait for BTC to move >0.1% in 10 seconds
-- Check browser console for WebSocket connection
-- Verify models are trained
-
-## 📝 Technology Stack
-
-| Component     | Technology              | Purpose                    |
-| ------------- | ----------------------- | -------------------------- |
-| ML Framework  | XGBoost / Random Forest | Fast inference (<10ms)     |
-| Backend API   | FastAPI                 | REST + WebSocket           |
-| Frontend      | React + Vite            | UI framework               |
-| UI Components | Material-UI (MUI)       | Professional components    |
-| Charts        | Highcharts              | Interactive visualizations |
-| Data Source   | Binance WebSocket API   | Real-time price feeds      |
-
-## 🤝 Contributing
-
-This is a demonstration project following the detailed implementation plan. To extend:
-
-1. Add more altcoins to `TRACKED_ALTCOINS`
-2. Experiment with different ML models
-3. Adjust movement thresholds
-4. Add more technical indicators
-5. Implement automated trading (use at your own risk!)
-
-## ⚠️ Disclaimer
-
-This system is for educational and research purposes only. Cryptocurrency trading involves substantial risk. Past performance does not guarantee future results. The fake breakout detection is probabilistic and not guaranteed. Always do your own research and never invest more than you can afford to lose.
-
-## 📄 License
-
-MIT License - See LICENSE file for details
-
-## 🙏 Acknowledgments
-
-- Binance for providing free WebSocket API
-- Material-UI team for excellent React components
-- Highcharts for powerful visualization library
-- scikit-learn and XGBoost teams for ML frameworks
-
----
-
-**Built with attention to every detail as specified in IMPLEMENTATION_PLAN.md** 🚀
+Backtest results are hypothetical. They leave out real-world frictions, past patterns may not persist, and cryptocurrency trading carries substantial risk. Use this project to learn and to test ideas, not as a basis for investing.

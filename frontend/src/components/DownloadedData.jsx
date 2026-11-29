@@ -21,7 +21,7 @@ import IconButton from '@mui/material/IconButton';
 function DownloadedData({ onAddLog, refreshTrigger }) {
   const [files, setFiles] = useState([]);
   const [loading, setLoading] = useState(false);
-  const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+  const API_BASE = import.meta.env.VITE_API_URL;
 
   const fetchFiles = async () => {
     setLoading(true);
@@ -52,6 +52,10 @@ function DownloadedData({ onAddLog, refreshTrigger }) {
       if (onAddLog) onAddLog('Error deleting file: ' + error.message, 'error');
     }
   };
+
+  useEffect(() => {
+    fetchFiles();
+  }, []);
 
   // Refresh when refreshTrigger changes
   useEffect(() => {

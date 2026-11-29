@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
-import { Box, Container, AppBar, Toolbar, Typography, Tabs, Tab } from '@mui/material';
+import { Box, Container, AppBar, Toolbar, Typography, Tabs, Tab, Tooltip } from '@mui/material';
 import Dashboard from './components/Dashboard';
 import TrainingMonitor from './components/TrainingMonitor';
 import PairsMonitor from './components/PairsMonitor';
+import LagAnalysis from './components/LagAnalysis';
 import ActivityLogPanel from './components/ActivityLogPanel';
-import { WebSocketManager } from './services/api';
+import researchApi from './services/research';
 
 // Create light theme with Material-UI design principles
 const lightTheme = createTheme({
@@ -72,7 +73,9 @@ const lightTheme = createTheme({
   },
 });
 
-const tabPaths = ['/', '/download', '/training'];
+// One tab per stage of the workflow: watch, get data, analyse, train and test.
+const tabPaths = ['/', '/download', '/analysis', '/training'];
+const HEALTH_INTERVAL_MS = 10000;
 
 const normalizePath = (path) => {
   if (path.length > 1 && path.endsWith('/')) {
@@ -97,52 +100,34 @@ const updateTabPath = (index, replace = false) => {
 };
 
 function App() {
-  const [signals, setSignals] = useState([]);
-  const [btcMovement, setBtcMovement] = useState(null);
-  const [prices, setPrices] = useState({});
   const [connected, setConnected] = useState(false);
-  // WebSocket disabled - not needed for pairs monitor
-  // const [wsManager] = useState(() => new WebSocketManager());
+  const [health, setHealth] = useState(null);
   const [currentTab, setCurrentTab] = useState(() => getTabIndexFromPath());
   const [activityLogs, setActivityLogs] = useState([]);
   const [logOpen, setLogOpen] = useState(false);
 
+  // Connection indicator: poll the backend's health endpoint.
   useEffect(() => {
-    // WebSocket connection disabled - using REST API only
-    // Setup WebSocket callbacks
-    // wsManager.onConnect(() => {
-    //   console.log('Connected to WebSocket');
-    //   setConnected(true);
-    // });
-
-    // wsManager.onDisconnect(() => {
-    //   console.log('Disconnected from WebSocket');
-    //   setConnected(false);
-    // });
-
-    // wsManager.onSignals((data) => {
-    //   console.log('Received signals:', data);
-    //   setSignals(data.signals || []);
-    //   setBtcMovement(data.btc_movement || null);
-    // });
-
-    // wsManager.onPrices((data) => {
-    //   setPrices(data.data || {});
-    // });
-
-    // Connect to WebSocket
-    // wsManager.connect();
-
-    // Ping every 30 seconds to keep connection alive
-    // const pingInterval = setInterval(() => {
-    //   wsManager.sendPing();
-    // }, 30000);
-
-    // Cleanup on unmount
-    // return () => {
-    //   clearInterval(pingInterval);
-    //   wsManager.disconnect();
-    // };
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const data = await researchApi.health();
+        if (!cancelled) {
+          setConnected(true);
+          setHealth(data);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setConnected(false);
+        }
+      }
+    };
+    check();
+    const timer = setInterval(check, HEALTH_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, []);
 
   useEffect(() => {
@@ -156,9 +141,13 @@ function App() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
+  const openTab = (index) => {
+    updateTabPath(index);
+    setCurrentTab(index);
+  };
+
   const handleTabChange = (event, newValue) => {
-    updateTabPath(newValue);
-    setCurrentTab(newValue);
+    openTab(newValue);
   };
 
   const addLog = (message, type = 'info') => {
@@ -176,31 +165,40 @@ function App() {
             <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
               🚀 Crypto Correlation System
             </Typography>
-            <Box
-              sx={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 1.5,
-              }}
+            <Tooltip
+              arrow
+              title={connected
+                ? `Backend ${researchApi.baseUrl} · engine ${health?.engine_version || ''}${health?.active_jobs ? ` · ${health.active_jobs} job(s) running` : ''}`
+                : `Backend not reachable at ${researchApi.baseUrl}`}
             >
               <Box
                 sx={{
-                  width: 10,
-                  height: 10,
-                  borderRadius: '50%',
-                  bgcolor: connected ? 'primary.main' : 'error.main',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1.5,
                 }}
-              />
-              <Typography variant="body2" color="text.secondary">
-                {connected ? 'Connected' : 'Disconnected'}
-              </Typography>
-            </Box>
+              >
+                <Box
+                  sx={{
+                    width: 10,
+                    height: 10,
+                    borderRadius: '50%',
+                    bgcolor: connected ? 'primary.main' : 'error.main',
+                  }}
+                />
+                <Typography variant="body2" color="text.secondary">
+                  {connected ? 'Connected' : 'Disconnected'}
+                </Typography>
+              </Box>
+            </Tooltip>
           </Toolbar>
-          
+
           {/* Navigation Tabs */}
           <Tabs
             value={currentTab}
             onChange={handleTabChange}
+            variant="scrollable"
+            scrollButtons="auto"
             sx={{
               bgcolor: 'background.default',
               '& .MuiTabs-indicator': {
@@ -210,22 +208,17 @@ function App() {
           >
             <Tab label="📊 Live Dashboard" />
             <Tab label="📥 Data Download" />
-            <Tab label="🎓 Training Monitor" />
+            <Tab label="🔬 Lag Analysis" />
+            <Tab label="🎓 Training & Backtest" />
           </Tabs>
         </AppBar>
 
         {/* Main Content */}
-        <Container maxWidth={false} sx={{ py: 4, px: 24 }}>
-          {currentTab === 0 && (
-            <Dashboard
-              signals={signals}
-              btcMovement={btcMovement}
-              prices={prices}
-              connected={connected}
-            />
-          )}
+        <Container maxWidth={false} sx={{ py: 4, px: { xs: 2, md: 6, xl: 16 } }}>
+          {currentTab === 0 && <Dashboard connected={connected} onOpenTraining={() => openTab(3)} />}
           {currentTab === 1 && <PairsMonitor onAddLog={addLog} />}
-          {currentTab === 2 && <TrainingMonitor onAddLog={addLog} />}
+          {currentTab === 2 && <LagAnalysis onAddLog={addLog} />}
+          {currentTab === 3 && <TrainingMonitor onAddLog={addLog} />}
         </Container>
         <ActivityLogPanel
           logs={activityLogs}

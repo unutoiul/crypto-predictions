@@ -4,11 +4,19 @@ import { useEffect, useRef } from 'react';
 /**
  * Props:
  *   - symbol (string): e.g. "BINANCE:BTCUSDT"
+ *   - compareSymbols (array): e.g. ["BINANCE:ETHUSDT", "BINANCE:SOLUSDT"]
  *   - width (string, optional): CSS width, default "100%"
  *   - height (string, optional): CSS height, default "400px"
  */
-export default function TradingViewWidget({ symbol, width = '100%', height = '400px' }) {
+export default function TradingViewWidget({
+  symbol,
+  compareSymbols = [],
+  width = '100%',
+  height = '400px'
+}) {
   const containerRef = useRef(null);
+
+  const widgetId = `tv-${symbol.replace(/[^a-zA-Z0-9-_]/g, '')}`;
 
   useEffect(() => {
     // Clear any previous widget content
@@ -26,6 +34,10 @@ export default function TradingViewWidget({ symbol, width = '100%', height = '40
       new window.TradingView.widget({
         autosize: true,
         symbol,
+        compareSymbols: compareSymbols.map((compareSymbol) => ({
+          symbol: compareSymbol,
+          position: 'overlay'
+        })),
         interval: '1',
         timezone: 'Etc/UTC',
         theme: 'dark',
@@ -40,7 +52,7 @@ export default function TradingViewWidget({ symbol, width = '100%', height = '40
     };
 
     containerRef.current?.appendChild(script);
-  }, [symbol]);
+  }, [symbol, compareSymbols]);
 
-  return <div id={`tv-${symbol}`} ref={containerRef} style={{ width, height }} />;
+  return <div id={widgetId} ref={containerRef} style={{ width, height }} />;
 }

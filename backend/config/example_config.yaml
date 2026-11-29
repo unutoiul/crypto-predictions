@@ -1,0 +1,21 @@
+# Example override file. Only list what you want to change; everything else comes
+# from default.yaml.
+#
+#   python -m crypto_compare train --config config/example_config.yaml --regimes bull
+#
+# This example is a stricter, more realistic variant of the paper's setup:
+# thresholds are picked on a held-out validation slice instead of the training data,
+# and a wider threshold grid is searched.
+
+selection:
+  mode: validation
+  validation_fraction: 0.2
+
+grid:
+  entry: [0.0, 0.0001, 0.0002, 0.0005, 0.001]
+  hold: [-0.0002, -0.0001, 0.0, 0.0001, 0.0002]
+
+model:
+  feature_set: extended
+
+controls: [shuffled_btc, random_labels]

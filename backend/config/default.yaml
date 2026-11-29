@@ -1,0 +1,139 @@
+# Crypto Currency Compare - default configuration
+# Values marked (paper) come from Kurihara & Matsumoto (2026). Everything here can be
+# overridden with `--config my.yaml` (see example_config.yaml) or from the web UI.
+
+leader: BTC          # leading asset whose lagged return is the trigger
+quote: USDT
+
+universe:
+  # Set S in the paper: thresholds are optimised on the average return of these coins.
+  small_caps: [QKC, GNO, PIVX, CITY, BIFI]
+  # Large / mid caps: evaluated with the thresholds found for S (no separate optimisation).
+  references: [ETH, LTC]
+
+fee_rate: 0.0002     # 0.02% per trade (paper, footnote 7)
+
+grid:                # 4 x 4 threshold grid (paper, section 3.7), in log-return units
+  entry: [-0.0001, 0.0, 0.0001, 0.0002]
+  hold: [-0.0002, -0.0001, 0.0, 0.0001]
+
+split:
+  oos_days: 7        # the final week of every regime is out-of-sample
+  embargo_minutes: 5 # bars dropped before the split so no feature straddles it
+
+selection:
+  # in_sample  : train on the in-sample window and pick thresholds on that same window (paper)
+  # validation : train on the first part of the in-sample window, pick thresholds on the rest
+  mode: in_sample
+  validation_fraction: 0.2
+
+model:
+  feature_set: paper # paper = [leader return t-1, alt return t-1] | extended = more lags, volatility, trade count
+  seed: 42
+  workers: 8         # models trained at the same time
+  num_threads: 1     # LightGBM threads per model (keep workers x num_threads <= CPU cores)
+  params:            # LightGBM defaults
+    n_estimators: 100
+    learning_rate: 0.1
+    num_leaves: 31
+
+# Negative / alternative controls. Each one repeats the whole threshold search.
+#   shuffled_btc  : leader returns circularly shifted by a random offset (destroys the lead-lag link)
+#   random_labels : training labels permuted (no information at all)
+#   alt_only      : only the alt's own lagged return (how much is alt mean-reversion, not BTC?)
+#   leader_only   : only the leader's lagged return
+#   eth_leader    : ETH instead of BTC as the leading asset
+controls: [shuffled_btc, random_labels, alt_only, leader_only, eth_leader]
+
+# Execution scenarios applied to the out-of-sample week.
+#   fill           : close = fill at the close that produced the signal (paper) | next_open = fill at the next bar's open
+#   require_trades : only trade in bars that actually printed a trade
+#   half_spread    : extra cost per side; `roll` estimates it from the in-sample data (Roll 1984)
+#   delay_bars     : act N bars after the signal
+#   notional_usdt / max_participation / impact_coeff : order size, share of the minute's volume
+#                    it may take, and linear price impact (impact = coeff x participation)
+execution_scenarios:
+  - {name: paper_close, fill: close}
+  - {name: next_open, fill: next_open, require_trades: true}
+  - {name: next_open_spread, fill: next_open, require_trades: true, half_spread: roll}
+  - {name: next_open_spread_delay, fill: next_open, require_trades: true, half_spread: roll, delay_bars: 1}
+  - {name: realistic_1k_usdt, fill: next_open, require_trades: true, half_spread: roll, notional_usdt: 1000, max_participation: 0.1, impact_coeff: 0.1}
+
+# Scenario used as the "realistic" column when comparing exit rules.
+realistic_scenario: next_open_spread
+
+# Exit rules compared out-of-sample, all sharing the selected entry model.
+#   type: model   -> the paper's hold classifier decides when to sell
+#   type: barrier -> tp / sl are fractions of the entry price (or ATR multiples when atr: true),
+#                    tp1 + tp1_fraction take a partial profit, timeout is in bars, trailing ratchets the stop
+exits:
+  - {name: model_hold, type: model}
+  - {name: time_1m, type: barrier, timeout: 1}
+  - {name: time_5m, type: barrier, timeout: 5}
+  - {name: time_15m, type: barrier, timeout: 15}
+  - {name: tp_sl_fixed, type: barrier, tp: 0.005, sl: 0.005, timeout: 60}
+  - {name: tp1_tp2_partial, type: barrier, tp1: 0.005, tp1_fraction: 0.5, tp: 0.01, sl: 0.005, timeout: 60}
+  - {name: atr_barriers, type: barrier, atr: true, tp: 2.0, sl: 1.0, timeout: 60}
+  - {name: atr_trailing, type: barrier, atr: true, sl: 1.5, trailing: true, timeout: 120}
+
+validation:
+  pbo_blocks: 10       # CSCV blocks for the Probability of Backtest Overfitting
+  dsr_flag_below: 0.8  # Deflated Sharpe Ratio below this is flagged as likely data mining
+
+walk_forward:
+  train_days: 21
+  test_days: 7
+  step_days: 7
+
+# Market regimes studied in the paper (UTC dates, both inclusive).
+regimes:
+  bull:
+    label: "Bull - MicroStrategy purchases"
+    start: "2024-02-25"
+    end: "2024-03-25"
+  bear:
+    label: "Bear - German government sales"
+    start: "2024-06-22"
+    end: "2024-07-19"
+  sideways:
+    label: "Sideways"
+    start: "2024-08-24"
+    end: "2024-09-24"
+  crash:
+    label: "Crash"
+    start: "2025-01-30"
+    end: "2025-03-01"
+  bull_appendix:
+    label: "Bull (appendix sub-sample)"
+    start: "2024-10-24"
+    end: "2024-11-22"
+  bear_appendix:
+    label: "Bear (appendix sub-sample)"
+    start: "2024-04-02"
+    end: "2024-05-01"
+
+# Published numbers, kept only so reports can show them next to ours.
+paper_reference:
+  thresholds:          # [entry, hold]  (Tables 4 and 5)
+    bull: [0.0, -0.0001]
+    crash: [0.0, -0.0001]
+    sideways: [0.0001, -0.0001]
+    bull_appendix: [0.0002, -0.0001]
+    bear_appendix: [0.0001, -0.0001]
+  returns_pct:         # out-of-sample cumulative returns, truncated to integers (Tables 6 and 7)
+    bear_appendix:
+      QKC: {bh: -9, lag: 116}
+      LTC: {bh: -3, lag: -20}
+      ETH: {bh: -5, lag: -17}
+      GNO: {bh: -6, lag: 41}
+      PIVX: {bh: -12, lag: 69}
+      CITY: {bh: -10, lag: 23}
+      BIFI: {bh: -6, lag: 96}
+    bull_appendix:
+      QKC: {bh: 7, lag: 59}
+      LTC: {bh: 10, lag: -9}
+      ETH: {bh: 7, lag: -15}
+      GNO: {bh: 6, lag: 6}
+      PIVX: {bh: 7, lag: 81}
+      CITY: {bh: 0, lag: 7}
+      BIFI: {bh: 1, lag: 49}

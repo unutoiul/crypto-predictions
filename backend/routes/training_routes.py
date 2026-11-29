@@ -1,142 +1,95 @@
 """
 Model Training Routes
-Handles model training, status monitoring, and model management
+Thin layer over the research engine: starting a training job runs the full protocol
+(train the entry / hold classifiers, pick thresholds in-sample, backtest out-of-sample)
+through the same job queue as /api/research/backtest.
 """
-from fastapi import APIRouter, HTTPException, BackgroundTasks
-from typing import List, Dict, Optional
-from datetime import datetime
+from typing import List, Literal, Optional
 import logging
-import json
-from pathlib import Path
-import uuid
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from crypto_compare import runs
+from routes import research_routes
+from routes.research_routes import BacktestRequest, launch_backtest
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-# Training job storage (in-memory for now, can move to database)
-training_jobs = {}
-MODELS_DIR = Path("models")
-MODELS_DIR.mkdir(exist_ok=True)
+
+class TrainingRequest(BaseModel):
+    regimes: List[str] = Field(default_factory=lambda: ["bull"], description="Market regimes to train on")
+    selection: Optional[Literal["in_sample", "validation"]] = None
+    feature_set: Optional[Literal["paper", "extended"]] = None
+    controls: Optional[List[str]] = Field(None, description="Controls to run; [] trains the baseline only")
 
 
-@router.post("/start")
-async def start_training(
-    symbols: List[str],
-    model_type: str = "lstm",
-    epochs: int = 50,
-    background_tasks: BackgroundTasks = None
-):
-    """
-    Start a model training job
-    
-    - **symbols**: List of coin symbols to train models for
-    - **model_type**: Type of model (lstm, gru, transformer)
-    - **epochs**: Number of training epochs
-    """
-    try:
-        job_id = str(uuid.uuid4())[:8]
-        
-        training_jobs[job_id] = {
-            'job_id': job_id,
-            'symbols': symbols,
-            'model_type': model_type,
-            'epochs': epochs,
-            'status': 'queued',
-            'progress': 0,
-            'started_at': datetime.now().isoformat(),
-            'completed_at': None,
-            'models_trained': [],
-            'logs': []
-        }
-        
-        logger.info(f"🎯 Training job {job_id} created for {len(symbols)} symbols")
-        
-        # Add background task to actually train
-        # background_tasks.add_task(train_models_background, job_id, symbols, model_type, epochs)
-        
-        return {
-            'job_id': job_id,
-            'status': 'queued',
-            'message': f'Training job created for {len(symbols)} symbols',
-            'check_status_at': f'/api/training/status/{job_id}'
-        }
-    except Exception as e:
-        logger.error(f"Error starting training: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get("/status/{job_id}")
-async def get_training_status(job_id: str):
-    """Get status of a training job"""
-    if job_id not in training_jobs:
-        raise HTTPException(status_code=404, detail="Training job not found")
-    
-    return training_jobs[job_id]
-
-
-@router.get("/status")
-async def get_all_training_jobs():
-    """Get all training jobs"""
+def _as_training_job(job: dict) -> dict:
+    """Job record with the field names the training endpoints have always used."""
     return {
-        'jobs': list(training_jobs.values()),
-        'count': len(training_jobs)
+        'job_id': job['id'],
+        'status': job['status'],
+        'progress': job['progress'],
+        'phase': job['phase'],
+        'current': job['detail'],
+        'regimes': job['meta'].get('regimes', []),
+        'symbols': job['meta'].get('symbols', []),
+        'started_at': job['started_at'] or job['created_at'],
+        'completed_at': job['finished_at'],
+        'error': job['error'],
+        'logs': [f"[{line['time']}] {line['message']}" for line in job.get('logs', [])],
+        'result': job.get('result'),
     }
 
 
+@router.post("/start", status_code=202)
+def start_training(req: TrainingRequest):
+    """
+    Start a training + backtest job
+
+    - **regimes**: market regimes from the research config (default: bull)
+    - **selection**: how thresholds are chosen (in_sample as in the paper, or validation)
+    - **feature_set**: paper (two lagged returns) or extended
+    """
+    job = launch_backtest(BacktestRequest(regimes=req.regimes, selection=req.selection,
+                                          feature_set=req.feature_set, controls=req.controls))
+    logger.info(f"Training job {job['id']} queued for {', '.join(req.regimes)}")
+    return {
+        'job_id': job['id'],
+        'status': job['status'],
+        'message': f"Training job created for {', '.join(req.regimes)}",
+        'check_status_at': f"/api/training/status/{job['id']}"
+    }
+
+
+@router.get("/status/{job_id}")
+def get_training_status(job_id: str):
+    """Get status of a training job"""
+    job = research_routes.jobs.get(job_id)
+    if job is None or job['kind'] != 'backtest':
+        raise HTTPException(status_code=404, detail="Training job not found")
+    return _as_training_job(job)
+
+
+@router.get("/status")
+def get_all_training_jobs():
+    """Get all training jobs"""
+    items = [_as_training_job(research_routes.jobs.get(j['id'])) for j in research_routes.jobs.list('backtest')]
+    return {'jobs': items, 'count': len(items)}
+
+
 @router.get("/models")
-async def list_trained_models():
-    """List all trained models"""
-    try:
-        models = []
-        for model_file in MODELS_DIR.glob("*.json"):
-            with open(model_file, 'r') as f:
-                model_info = json.load(f)
-                models.append(model_info)
-        
-        return {'models': models, 'count': len(models)}
-    except Exception as e:
-        logger.error(f"Error listing models: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+def list_trained_models():
+    """List all trained models (one entry / hold pair per coin and regime)"""
+    models = runs.list_models()
+    return {'models': models, 'count': len(models)}
 
 
-@router.delete("/models/{symbol}")
-async def delete_model(symbol: str):
-    """Delete a trained model"""
-    try:
-        model_file = MODELS_DIR / f"{symbol.upper()}_model.json"
-        if model_file.exists():
-            model_file.unlink()
-            logger.info(f"🗑️ Deleted model for {symbol.upper()}")
-            return {'success': True, 'message': f'Deleted model for {symbol.upper()}'}
-        else:
-            raise HTTPException(status_code=404, detail="Model not found")
-    except Exception as e:
-        logger.error(f"Error deleting model: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-# Background training function (placeholder - implement your actual training logic)
-async def train_models_background(job_id: str, symbols: List[str], model_type: str, epochs: int):
-    """Background task to train models"""
-    try:
-        training_jobs[job_id]['status'] = 'running'
-        
-        for i, symbol in enumerate(symbols):
-            training_jobs[job_id]['logs'].append(f"Training model for {symbol}...")
-            training_jobs[job_id]['progress'] = int((i / len(symbols)) * 100)
-            
-            # TODO: Implement actual model training here
-            # model = train_model(symbol, model_type, epochs)
-            # save_model(model, symbol)
-            
-            training_jobs[job_id]['models_trained'].append(symbol)
-        
-        training_jobs[job_id]['status'] = 'completed'
-        training_jobs[job_id]['progress'] = 100
-        training_jobs[job_id]['completed_at'] = datetime.now().isoformat()
-        logger.info(f"✅ Training job {job_id} completed successfully")
-        
-    except Exception as e:
-        training_jobs[job_id]['status'] = 'failed'
-        training_jobs[job_id]['logs'].append(f"Error: {str(e)}")
-        logger.error(f"❌ Training job {job_id} failed: {e}")
+@router.delete("/models/{run_id}")
+def delete_models(run_id: str):
+    """Delete a run together with the models it trained"""
+    if not runs.delete_run(run_id):
+        raise HTTPException(status_code=404, detail="Run not found")
+    logger.info(f"Deleted run {run_id}")
+    return {'success': True, 'message': f'Deleted run {run_id}'}

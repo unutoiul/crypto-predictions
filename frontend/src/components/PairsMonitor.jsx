@@ -15,6 +15,7 @@ import {
 import RefreshIcon from '@mui/icons-material/Refresh';
 import DownloadIcon from '@mui/icons-material/Download';
 import DownloadedData from './DownloadedData';
+import ResearchDatasets from './ResearchDatasets';
 
 function PairsMonitor({ children, onAddLog }) {
   const [highVolumePairs, setHighVolumePairs] = useState([]);
@@ -198,11 +199,12 @@ function PairsMonitor({ children, onAddLog }) {
         <Typography variant="h5" gutterBottom>📥 Data Download</Typography>
         <Typography variant="body2" color="text.secondary">Download historical data from Binance for training models.</Typography>
       </Box>
+      <ResearchDatasets onAddLog={addLog} />
       <Card elevation={3} sx={{ mb: 3 }}>
         <CardContent>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
             <Typography variant="h6" component="div">📊 High Volume Pairs</Typography>
-            <Button variant="outlined" startIcon={<RefreshIcon />} onClick={fetchHighVolumePairs} disabled={loading}>Refresh</Button>
+            <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => fetchHighVolumePairs(showAllPairs ? 100 : 20)} disabled={loading}>Refresh</Button>
           </Box>
           <Card sx={{ mb: 3 }}>
             <CardContent>
@@ -287,7 +289,7 @@ function PairsMonitor({ children, onAddLog }) {
       <DownloadedData onAddLog={addLog} refreshTrigger={downloadCount} />
       
       <Alert severity="info" sx={{ mt: 2 }}>
-        <Typography variant="body2"><strong>Tip:</strong> After downloading data, go to the Training Monitor tab to train models.</Typography>
+        <Typography variant="body2"><strong>Tip:</strong> The research data sets above feed the Lag Analysis and Training &amp; Backtest tabs. The pair downloads below are saved as CSV files and can be added to the research store with the button above.</Typography>
       </Alert>
     </Container>
   );

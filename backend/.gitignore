@@ -11,12 +11,16 @@ env/
 dist/
 build/
 
-# Data and Models
+# Data, models and generated reports
 data/
 models/
+reports/
 *.csv
 *.pkl
 *.h5
+
+# Test cache
+.pytest_cache/
 
 # Logs
 *.log
