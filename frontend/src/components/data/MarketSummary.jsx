@@ -71,7 +71,8 @@ function MarketSummary({ universe, rows, scan, scanning, includedLeaders, onTogg
       </Box>
       <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.75, mb: 2 }}>
         The paper tests whether a lead asset&apos;s one-minute return predicts each coin&apos;s next minute. A ticked
-        lead asset is downloaded with your selection, so its candles cover the same dates.
+        lead asset is downloaded with your selection, so its candles cover the same dates. Only ticked lead assets
+        have columns in the table, and a coin&apos;s reaction is read against them alone.
         {scan?.leader_corr != null && (
           <> {scan.leaders.join(' and ')} themselves correlate at {num(scan.leader_corr)} in the same minute, so a
           coin that lags one usually lags the other.</>

@@ -16,10 +16,11 @@ const REACTIONS = {
   none: 'No correlation above the noise floor in the measured minutes.',
 };
 
-/** One verdict per coin from its read-out against each leader. */
-function reaction(lag) {
+/** One verdict per coin from its read-out against each chosen leader (all of them when none is named). */
+function reaction(lag, leaders) {
   if (!lag) return null;
-  const reads = Object.entries(lag.leaders);
+  const reads = Object.entries(lag.leaders).filter(([leader]) => !leaders || leaders.includes(leader));
+  if (!reads.length) return null;
   const late = reads.filter(([, read]) => read.kind === 'lagged').map(([leader]) => leader);
   if (late.length) return { key: 'lagged', label: `Late · ${late.join(' & ')}`, help: REACTIONS.lagged };
   if (reads.some(([, read]) => read.kind === 'immediate')) return { key: 'immediate', label: 'At once', help: REACTIONS.immediate };
@@ -27,11 +28,14 @@ function reaction(lag) {
   return { key: 'mixed', label: 'Mixed', help: REACTIONS.mixed };
 }
 
-/** The ranked coins, each joined with its lead-lag read-out when the scan has one. */
-export function marketRows(universe, scan) {
+/**
+ * The ranked coins, each joined with its lead-lag read-out when the scan has one.
+ * `leaders` are the lead assets that are ticked: the reaction is read against those only.
+ */
+export function marketRows(universe, scan, leaders) {
   return (universe?.coins || []).map((coin) => {
     const lag = scan?.results?.[coin.symbol];
-    return { ...coin, lag, reaction: reaction(lag), skipped: scan?.skipped?.[coin.symbol] };
+    return { ...coin, lag, reaction: reaction(lag, leaders), skipped: scan?.skipped?.[coin.symbol] };
   });
 }
 

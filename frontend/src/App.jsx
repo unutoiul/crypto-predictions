@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { ThemeProvider } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
-import { Box, Button, Container, AppBar, Toolbar, Typography, Tooltip } from '@mui/material';
+import { Box, Button, Container, AppBar, Toolbar, Typography } from '@mui/material';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import ShowChartIcon from '@mui/icons-material/ShowChart';
 import { theme } from './theme/theme';
@@ -63,22 +63,6 @@ function useBackendHealth() {
   return { connected, health };
 }
 
-function ConnectionStatus({ connected, health }) {
-  const title = connected
-    ? `Backend ${api.baseUrl} · engine ${health?.engine_version || ''}${health?.active_jobs ? ` · ${health.active_jobs} job(s) running` : ''}`
-    : `Backend not reachable at ${api.baseUrl}`;
-  return (
-    <Tooltip arrow title={title}>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-        <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: connected ? 'success.main' : 'error.main' }} />
-        <Typography variant="body2" color="text.secondary">
-          {connected ? 'Connected' : 'Disconnected'}
-        </Typography>
-      </Box>
-    </Tooltip>
-  );
-}
-
 function Shell() {
   const { connected, health } = useBackendHealth();
   const [currentTab, setCurrentTab] = useState(getTabFromPath);
@@ -119,7 +103,6 @@ function Shell() {
             <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
               Crypto Correlation System
             </Typography>
-            <ConnectionStatus connected={connected} health={health} />
           </Toolbar>
           <WorkflowTabs steps={TABS} currentPath={currentTab.path} onNavigate={openTab} />
         </AppBar>
@@ -140,7 +123,7 @@ function Shell() {
             </Box>
           )}
         </Container>
-        <ActivityLogPanel />
+        <ActivityLogPanel connected={connected} health={health} />
       </Box>
     </ThemeProvider>
   );

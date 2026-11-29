@@ -42,9 +42,11 @@ function PairDownloader({ onAddLog, onDownloaded }) {
     loadUniverse();
   }, [loadUniverse]);
 
-  const rows = useMemo(() => marketRows(universe, scan.result), [universe, scan.result]);
   const leadAssets = (universe?.leaders || []).map((leader) => leader.symbol);
   const leaders = leadAssets.filter((symbol) => !skippedLeaders.includes(symbol));
+  // the table shows, and the reaction reads, only the lead assets that are ticked
+  const measured = (scan.result?.leaders || leadAssets).filter((symbol) => leaders.includes(symbol));
+  const rows = useMemo(() => marketRows(universe, scan.result, measured), [universe, scan.result, measured.join(',')]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const select = (symbols, checked) =>
     setSelected((current) => (checked ? [...new Set([...current, ...symbols])] : current.filter((s) => !symbols.includes(s))));
@@ -109,7 +111,10 @@ function PairDownloader({ onAddLog, onDownloaded }) {
               </Typography>
             </Box>
           )}
-          <MarketTable rows={rows} tiers={universe.tiers} leaders={scan.result?.leaders || leadAssets} scan={scan.result}
+          {measured.length === 0 && (
+            <Alert severity="info" sx={{ mb: 1.5 }}>Tick BTC or ETH above to see how each coin follows it.</Alert>
+          )}
+          <MarketTable rows={rows} tiers={universe.tiers} leaders={measured} scan={scan.result}
             selected={selected} onSelect={select} />
           <Divider sx={{ my: 2 }} />
           <DownloadControls leaders={leaders} selected={selected} onRemove={(symbol) => select([symbol], false)}
