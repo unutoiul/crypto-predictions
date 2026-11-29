@@ -14,7 +14,10 @@ import ImpactThreshold from './ImpactThreshold';
 const DAY_MS = 86400000;
 const PRESETS = [{ label: '6 months', days: 182 }, { label: '1 year', days: 365 }, { label: '2 years', days: 730 }];
 const MEMORY_WARN_GB = 3;
-const ONE_MINUTE_MAX_DAYS = 366;   // the backend refuses longer 1-minute studies
+const ONE_MINUTE_MAX_DAYS = 731;   // the backend refuses longer 1-minute studies
+const ENTRY_DELAYS = [
+  { minutes: 0, label: 'At the close' }, { minutes: 1, label: '1 minute after' }, { minutes: 2, label: '2 minutes after' },
+];
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 const dayMs = (iso) => new Date(`${iso}T00:00:00Z`).getTime();
 const latest = (days) => [...days].sort().at(-1);
@@ -48,6 +51,7 @@ function StudyForm({ options, busy, onRun, onOpenDownload }) {
   });
   const [timeframes, setTimeframes] = useState(options.defaults.timeframes);
   const [threshold, setThreshold] = useState(options.defaults.threshold);
+  const [delay, setDelay] = useState(options.defaults.delay_minutes ?? 1);
   const [cover, setCover] = useState(null);
 
   const symbols = useMemo(() => [leader, ...coins], [leader, coins]);
@@ -92,8 +96,8 @@ function StudyForm({ options, busy, onRun, onOpenDownload }) {
 
   const months = validDates ? Math.max(1, Math.round((dayMs(end) - dayMs(start)) / (30.4 * DAY_MS))) : 0;
   // what a study keeps in memory: the minute path plus the inputs of the busiest timeframe, per coin and minute
-  // measured: six months of 1-minute bars for 14 coins peaked at 1.4 GB
-  const bytesPerMinute = timeframes.includes('1m') ? 370 : timeframes.includes('5m') ? 70 : timeframes.includes('15m') ? 30 : 20;
+  // measured: two years of 1-minute bars for 14 coins peaked at 2.3 GB
+  const bytesPerMinute = timeframes.includes('1m') ? 160 : timeframes.includes('5m') ? 60 : timeframes.includes('15m') ? 30 : 20;
   const oneMinuteTooLong = validDates && timeframes.includes('1m') && (dayMs(end) - dayMs(start)) / DAY_MS > ONE_MINUTE_MAX_DAYS;
   const memoryGb = validDates ? ((dayMs(end) - dayMs(start)) / 60000) * symbols.length * bytesPerMinute / 1e9 : 0;
   const share = (symbol) => cover?.coverage[symbol];
@@ -165,15 +169,31 @@ function StudyForm({ options, busy, onRun, onOpenDownload }) {
         period simply joins the study from its first day.
       </Typography>
 
-      <Box sx={{ mb: 3 }}>
-        <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 0.5 }}>Timeframes</Typography>
-        <ToggleButtonGroup size="small" value={timeframes} aria-label="Timeframes"
-          onChange={(event, value) => value.length && setTimeframes(options.timeframes.filter((tf) => value.includes(tf)))}>
-          {options.timeframes.map((tf) => (
-            <ToggleButton key={tf} value={tf} sx={{ minWidth: 56, textTransform: 'none' }} aria-label={`${TF_NAME[tf]} bars`}>{tf}</ToggleButton>
-          ))}
-        </ToggleButtonGroup>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 4, rowGap: 2, mb: 1 }}>
+        <Box>
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 0.5 }}>Timeframes</Typography>
+          <ToggleButtonGroup size="small" value={timeframes} aria-label="Timeframes"
+            onChange={(event, value) => value.length && setTimeframes(options.timeframes.filter((tf) => value.includes(tf)))}>
+            {options.timeframes.map((tf) => (
+              <ToggleButton key={tf} value={tf} sx={{ minWidth: 56, textTransform: 'none' }} aria-label={`${TF_NAME[tf]} bars`}>{tf}</ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+        </Box>
+        <Box>
+          <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 0.5 }}>Entry after the impact bar closes</Typography>
+          <ToggleButtonGroup size="small" exclusive value={delay} aria-label="Entry after the impact bar closes"
+            onChange={(event, value) => value !== null && setDelay(value)}>
+            {ENTRY_DELAYS.map(({ minutes, label }) => (
+              <ToggleButton key={minutes} value={minutes} sx={{ px: 1.5, textTransform: 'none' }}>{label}</ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+        </Box>
       </Box>
+      <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 3, maxWidth: 900 }}>
+        Every ticked timeframe is studied, trained and offered to the backtest. The entry is where a trade starts in
+        every later step: coins follow Bitcoin within about a minute, so the later the entry, the less of the move is
+        left. “At the close” is what a program can do; a minute later is a person reading the Live Dashboard.
+      </Typography>
       <ImpactThreshold value={threshold} onChange={setThreshold} leader={leader} coins={coins} start={start} end={end}
         timeframes={timeframes} ready={validDates && !oneMinuteTooLong} />
 
@@ -187,7 +207,7 @@ function StudyForm({ options, busy, onRun, onOpenDownload }) {
       )}
       {oneMinuteTooLong && (
         <Alert severity="warning" sx={{ mb: 2 }}>
-          1-minute bars keep every minute of every coin in memory, so they can be studied over a year at most
+          1-minute bars keep every minute of every coin in memory, so they can be studied over two years at most
           (this period is {months} months). Choose a shorter period, or leave 1m out to study longer ones.
         </Alert>
       )}
@@ -212,7 +232,7 @@ function StudyForm({ options, busy, onRun, onOpenDownload }) {
       )}
 
       <Button variant="contained" size="large" disabled={!canRun}
-        onClick={() => onRun({ coins, start, end, timeframes, threshold })}
+        onClick={() => onRun({ coins, start, end, timeframes, threshold, delay_minutes: delay })}
         startIcon={busy ? <CircularProgress size={18} color="inherit" /> : <PlayArrowIcon />}>
         {busy ? 'Studying…' : 'Run the study'}
       </Button>

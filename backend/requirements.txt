@@ -14,12 +14,11 @@ polars==2.2.0          # Parquet store and fast columnar loading
 duckdb==2.0.1          # SQL over the Parquet store (inventory queries)
 PyYAML==6.0.3          # config/default.yaml
 
-# --- Research engine
-lightgbm==4.6.0        # entry / hold classifiers
+# --- Engine
+lightgbm==4.6.0        # pattern and forecast models
 scipy==1.16.3          # statistical tests
-numba==0.68.1          # compiles the bar-by-bar simulation loops (optional: the code also runs without it)
+numba==0.68.1          # compiles the trade-path loops of the backtest (optional: the code also runs without it)
 
 # --- Tests
 pytest==9.2.0
 httpx==0.29.0          # FastAPI test client
-statsmodels==0.15.0    # reference implementation the Granger / VAR code is checked against

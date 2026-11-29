@@ -1,9 +1,11 @@
 """Step 1, the study: how the selected coins respond when Bitcoin makes an impact.
 
 For every timeframe and coin it measures how much of Bitcoin's move the coin made in the same
-bar, and how far it went on in Bitcoin's direction over the following bars. This describes
-the whole period at once: it shows where to look, it is not yet a test. The saved study fixes
-the coins, the period, the timeframes and the impact threshold that training then uses.
+bar, how far it went on in the first minutes after the bar closed (the delay with which a coin
+follows), and how far it went in Bitcoin's direction over the following bars from the entry.
+This describes the whole period at once: it shows where to look, it is not yet a test. The
+saved study fixes the coins, the period, the timeframes, the impact threshold and the entry
+delay that training then uses.
 """
 from __future__ import annotations
 
@@ -17,11 +19,12 @@ import pandas as pd
 from ..utils import MS_PER_DAY, base_asset, ms_to_iso, parse_date, utc_now
 from . import store
 from .bars import TIMEFRAMES, Bars, Market, load_market
-from .events import HORIZONS, REF_HORIZON, WARMUP, Events, add_outcomes, find, typical_move
+from .events import (BASE_PATTERNS, FAST_MINUTES, HORIZONS, PATTERN_KEYS, REF_HORIZON, WARMUP, Events, add_outcomes,
+                     find, typical_move)
 from .stats import clustered_t
 
 MIN_EVENT_BARS = 100     # bars after the warm-up a timeframe needs before it is studied
-ONE_MINUTE_MAX_DAYS = 366  # a year of 1-minute bars for 14 coins needs about 3 GB of memory
+ONE_MINUTE_MAX_DAYS = 731  # two years of 1-minute bars for 14 coins peak at about 2.3 GB
 MIN_CASES = 100          # cases behind a finding
 FINDING_T = 2.0          # a hint is worth a sentence from two standard errors
 CLEAR_T = 3.0            # ... and is called clear from three: about a hundred comparisons are made
@@ -90,6 +93,38 @@ def _side_stats(events: Events, pick: np.ndarray, direction: int) -> dict[str, A
     return out
 
 
+def _fast_stats(events: Events, pick: np.ndarray) -> dict[str, Any]:
+    """How far a group of events went right after the impact bar closed, in Bitcoin's direction.
+
+    ``same_bar`` is what the coins had already done inside the impact bar, ``moves`` what they
+    added in the 1, 2, 3 and 5 minutes after it closed. No entry delay is in these numbers:
+    they show what is there to catch, and how soon it is gone.
+    """
+    n = int(pick.sum())
+    out: dict[str, Any] = {"n": n, "same_bar": None, "leader_same_bar": None,
+                           "moves": [None] * len(FAST_MINUTES), "t_stats": [None] * len(FAST_MINUTES)}
+    if n == 0:
+        return out
+    toward = events.direction[pick]
+    out.update(same_bar=float((toward * np.expm1(events.coin_ret[pick])).mean()),
+               leader_same_bar=float((toward * np.expm1(events.lead_ret[pick])).mean()))
+    day = events.time_ms // MS_PER_DAY
+    for i in range(len(FAST_MINUTES)):
+        known = pick & np.isfinite(events.after[:, i])
+        if not known.any():
+            continue
+        signed = events.direction[known] * np.expm1(events.after[known, i])
+        out["moves"][i] = float(signed.mean())
+        out["t_stats"][i] = clustered_t(signed, day[known])
+    return out
+
+
+def response_groups(events: Events) -> dict[str, np.ndarray]:
+    """The events sorted by what the coin did in the impact bar: behind, in step, ahead, the other way."""
+    return {name: events.patterns[:, PATTERN_KEYS.index(f"up_{name}")] | events.patterns[:, PATTERN_KEYS.index(f"down_{name}")]
+            for name in BASE_PATTERNS}
+
+
 def study_timeframe(bars: Bars, events: Events, leader: str) -> dict[str, Any]:
     """Everything the study says about one timeframe."""
     b = bars.index(leader)
@@ -108,6 +143,9 @@ def study_timeframe(bars: Bars, events: Events, leader: str) -> dict[str, Any]:
         "leader_impact_move": float(np.median(np.abs(np.expm1(events.lead_ret)))) if events.n else None,
         "horizons": list(HORIZONS), "ref_horizon": REF_HORIZON,
         "all": {side: _side_stats(events, events.direction == d, d) for side, d in (("up", 1), ("down", -1))},
+        # the first minutes after the bar closed: all cases, and by what the coin had done inside the bar
+        "fast": {"minutes": list(FAST_MINUTES), "all": _fast_stats(events, np.ones(events.n, dtype=bool)),
+                 "responses": {name: _fast_stats(events, pick) for name, pick in response_groups(events).items()}},
         "coins": {},
     }
     for j, symbol in enumerate(bars.symbols):
@@ -127,6 +165,7 @@ def study_timeframe(bars: Bars, events: Events, leader: str) -> dict[str, Any]:
             info["typical_move"] = float(np.median(events.unit[mine]))
         for side, d in (("up", 1), ("down", -1)):
             info[side] = _side_stats(events, mine & (events.direction == d), d)
+        info["fast"] = _fast_stats(events, mine)
         out["coins"][symbol] = info
     return out
 
@@ -182,6 +221,10 @@ def run(raw_settings: dict[str, Any], defaults: dict[str, Any], *, base: Path | 
         timeframes[tf] = info
         log(f"{tf}: {info['impacts']['up'] + info['impacts']['down']:,} impacts "
             f"({info['impacts']['share']:.1%} of bars, {info['impacts']['per_day']:.1f} a day), {events.n:,} cases")
+        first, behind = info["fast"]["all"]["moves"][0], info["fast"]["responses"]["lagging"]["moves"][0]
+        if first is not None and behind is not None:
+            log(f"{tf}: in the minute after an impact bar closed the coins moved {first * 100:+.3f}% further "
+                f"Bitcoin's way; the ones that had lagged behind in the bar, {behind * 100:+.3f}%")
     if not timeframes:
         raise ValueError("the period is too short for any of the chosen timeframes")
     found = findings(timeframes)
@@ -202,7 +245,7 @@ def run(raw_settings: dict[str, Any], defaults: dict[str, Any], *, base: Path | 
     document["summary"] = {
         "leader": settings["leader"], "coins": settings["coins"], "start": settings["start"],
         "end": ms_to_iso(market.end_ms - 60_000)[:10], "timeframes": list(timeframes),
-        "threshold": settings["threshold"],
+        "threshold": settings["threshold"], "delay_minutes": settings["delay_minutes"],
         "impacts": sum(v["impacts"]["up"] + v["impacts"]["down"] for v in timeframes.values()),
         "cases": sum(v["events"] for v in timeframes.values()), "findings": len(found),
         "clear_findings": sum(item["strength"] == "clear" for item in found),

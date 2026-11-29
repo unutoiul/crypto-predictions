@@ -95,6 +95,8 @@ def follow_trade(bars: Bars, col: int, first: int, entry: float, unit: float, si
         "result": float(gained - cost) if state != "open" else None,
         "running": float(open_result - cost) if state == "open" else None,
         "bars_in": int(min(bars.n_bars - first, ladder["hold_bars"])),
+        # the bar in which the trade ended; the coin is free for the next signal from the bar after it
+        "last_bar": int(k) if state != "open" else None,
     }
 
 
@@ -119,21 +121,39 @@ def monitor(bars: Bars, leader: str, threshold: float) -> dict[str, Any]:
 
 
 def signals_of(bars: Bars, events: Events, p_up: np.ndarray, items: list[dict[str, Any]], *,
-               calibration: dict[str, list[float]], weights: list[float], cost: float) -> list[dict[str, Any]]:
-    """Every watched event that belongs to one of the strategy's patterns, newest first."""
-    step = TIMEFRAMES[bars.timeframe] * MS_PER_MINUTE
+               calibration: dict[str, list[float]], weights: list[float], cost: float,
+               delay: int = 0) -> list[dict[str, Any]]:
+    """Every watched event that belongs to one of the strategy's patterns, newest first.
+
+    The read-out trades the way the backtest did. The entry is ``delay`` minutes after the bar
+    closed: on 1-minute bars that is the close of a later bar; on longer bars the minutes inside
+    a bar are not fetched, so the open of the next bar stands in for it. And a coin holds one
+    trade of a pattern at a time: a case that comes while the earlier trade is open is left out.
+    (A trade that began before the watched bars is not known and cannot block one.)
+    """
+    minutes = TIMEFRAMES[bars.timeframe]
+    step = minutes * MS_PER_MINUTE
     last = bars.n_bars - 1
+    shift = int(delay) // minutes          # whole bars between the close and the entry
     out = []
     for item in items:
         side = 1 if item["side"] == "buy" else -1
         ladder = item["ladder"]
+        free_from: dict[int, int] = {}     # coin -> the first impact bar at which it can take this pattern again
         rows = np.nonzero(events.patterns[:, PATTERN_KEYS.index(item["pattern"])] & (events.bar > last - WATCH_BARS))[0]
-        for i in rows:
+        for i in rows:                     # oldest first
             bar, col = int(events.bar[i]), int(events.col[i])
             raw = float(p_up[i] if side > 0 else 1.0 - p_up[i])
+            passes = raw >= ladder["min_confidence"]
+            if passes and bar < free_from.get(col, 0):
+                continue
             sure = float(calibrated(p_up[i], calibration))
-            fresh = bar == last
-            entry = float(bars.close[bar, col] if fresh else bars.open[bar + 1, col])
+            if shift:
+                fresh, first = bar + shift > last, bar + shift + 1
+                entry = float(bars.close[last if fresh else bar + shift, col])
+            else:
+                fresh, first = bar == last, bar + 1
+                entry = float(bars.close[bar, col] if fresh else bars.open[bar + 1, col])
             if not np.isfinite(entry) or entry <= 0:
                 continue
             unit = float(events.unit[i])
@@ -145,17 +165,23 @@ def signals_of(bars: Bars, events: Events, p_up: np.ndarray, items: list[dict[st
                 "age_bars": last - bar, "fresh": fresh,
                 "probability": sure if side > 0 else 1.0 - sure,      # how often calls like this were right
                 "model_probability": raw, "min_confidence": ladder["min_confidence"],
-                "passes": raw >= ladder["min_confidence"],
+                "passes": passes,
                 "leader_move": float(np.expm1(events.lead_ret[i])), "coin_move": float(np.expm1(events.coin_ret[i])),
                 "entry": entry, "stop": prices["stop"], "targets": prices["targets"], "unit": unit,
                 "stop_pct": -ladder["stop"] * unit, "target_pcts": [t * unit for t in ladder["targets"]],
-                "hold_bars": ladder["hold_bars"], "expires_ms": int(events.time_ms[i] + ladder["hold_bars"] * step),
+                "hold_bars": ladder["hold_bars"], "entry_delay_minutes": int(delay),
+                "expires_ms": int(events.time_ms[i] + int(delay) * MS_PER_MINUTE + ladder["hold_bars"] * step),
                 "edge": bool(item["edge"]),
             }
+            ended = None
             if fresh:
                 signal.update(state="new", targets_hit=0, stop_moved=False, result=None, running=None, bars_in=0)
             else:
-                signal.update(follow_trade(bars, col, bar + 1, entry, unit, side, ladder, weights, cost))
+                followed = follow_trade(bars, col, first, entry, unit, side, ladder, weights, cost)
+                ended = followed.pop("last_bar")
+                signal.update(followed)
+            if passes:                     # the coin is taken until this trade has ended: the next entry comes after that
+                free_from[col] = last + 1 if ended is None else ended - shift
             out.append(signal)
     return sorted(out, key=lambda s: (-s["time_ms"], -s["model_probability"]))
 
@@ -227,7 +253,8 @@ def read(strategy: dict[str, Any], training: dict[str, Any], fetch: Fetch, now_m
             calibration = training["timeframes"][tf]["calibration"]
             out["timeframes"][tf]["last_impact"] = last_impact(bars, events, p_up, mine, calibration=calibration)
             out["signals"] += signals_of(bars, events, p_up, mine, calibration=calibration,
-                                         weights=settings["ladder"]["weights"], cost=cost)
+                                         weights=settings["ladder"]["weights"], cost=cost,
+                                         delay=int(settings.get("delay_minutes", 0)))
         except Exception as exc:   # one timeframe failing leaves the others on the screen
             out["errors"][tf] = str(exc)
     out["signals"].sort(key=lambda s: (-s["time_ms"], -s["model_probability"]))

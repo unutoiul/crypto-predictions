@@ -6,11 +6,14 @@ move. Every coin at every impact is one *event*. An event carries
 * inputs known when the bar closed (how far the coin followed, the trend before, volume, ...),
   all measured in Bitcoin's direction so that jumps and drops teach the same model;
 * the named patterns it belongs to;
-* what happened next, measured from an entry ``delay`` minutes after the bar closed.
+* what happened next, measured from an entry ``delay`` minutes after the bar closed;
+* how far the coin went in the first minutes after the bar closed, whatever the entry delay:
+  coins follow Bitcoin fast, and this is where a late follower shows.
 
 Timing: everything in the inputs is known at the close of the impact bar. The entry price is
 the close of the minute ``delay`` minutes later, so a result never assumes a fill at a price
-that was already gone when the signal could be seen.
+that was already gone when the signal could be seen. A trade is held for a number of bars
+counted from that entry, the same clock the strategy builder and the live read-out use.
 """
 from __future__ import annotations
 
@@ -29,8 +32,9 @@ LOOKBACKS = (3, 12, 48, 288)
 RELATIVE_LOOKBACKS = (12, 48, 288)
 RECENT_BARS = 12
 WARMUP = 2 * VOL_WINDOW        # bars before the first event: every input then has its full look-back
-HORIZONS = (1, 3, 6, 12, 24)   # bars after an event at which the move is read
+HORIZONS = (1, 3, 6, 12, 24)   # bars after the entry at which the move is read
 REF_HORIZON = 12               # the horizon the percentages are about: an hour on 5-minute bars, half a day on hourly bars
+FAST_MINUTES = (1, 2, 3, 5)    # minutes after the impact bar closed at which the first response is read
 MAX_HOLD = 24                  # bars a trade may stay open: the longest path an event needs
 MIN_UNIT = 0.0005              # a typical move is never taken to be smaller than 5 bps of price
 
@@ -74,6 +78,8 @@ class Events:
     entry: np.ndarray = field(default_factory=lambda: np.empty(0))
     fwd: np.ndarray = field(default_factory=lambda: np.empty((0, len(HORIZONS))))  # log return from the entry
     follow: np.ndarray = field(default_factory=lambda: np.empty(0))   # 1: the coin had moved Bitcoin's way REF_HORIZON bars on
+    # log return from the close of the impact bar to FAST_MINUTES later: no entry delay in it
+    after: np.ndarray = field(default_factory=lambda: np.empty((0, len(FAST_MINUTES))))
 
     @property
     def n(self) -> int:
@@ -96,87 +102,135 @@ def impact_scores(bars: Bars, leader: str) -> tuple[np.ndarray, np.ndarray]:
     return move.to_numpy(), (move / typical).to_numpy()
 
 
+def _series_typical(move: pd.Series, window: int = VOL_WINDOW, min_periods: int = MIN_WINDOW) -> pd.Series:
+    return 1.4826 * move.abs().rolling(window, min_periods=min_periods).median()
+
+
+def _range_position(close: pd.Series, high: pd.Series, low: pd.Series, k: int) -> pd.Series:
+    """Where the close sits in the range of the ``k`` bars before: 0 at the low, 1 at the high."""
+    top, bottom = high.rolling(k).max().shift(1), low.rolling(k).min().shift(1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return ((close - bottom) / (top - bottom)).clip(-0.5, 1.5)
+
+
+def _close_location(close: pd.Series, high: pd.Series, low: pd.Series) -> pd.Series:
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return ((close - low) / (high - low)).where(high > low, 0.5)
+
+
 def find(bars: Bars, leader: str, threshold: float) -> Events:
-    """Every (impact bar, coin) pair with a full look-back, its inputs and its patterns."""
+    """Every (impact bar, coin) pair with a full look-back, its inputs and its patterns.
+
+    The leader's series are computed once; each coin's series are then computed one coin at a
+    time and only their values at the impact bars are kept. Memory therefore grows with the
+    number of bars, not with bars times coins, which is what lets 1-minute bars cover years.
+    """
     b = bars.index(leader)
     coins = [j for j in range(len(bars.symbols)) if j != b]
-    close, high, low = pd.DataFrame(bars.close), pd.DataFrame(bars.high), pd.DataFrame(bars.low)
-    volume = pd.DataFrame(bars.quote_volume)
-    log_close = np.log(close)
-    move = log_close.diff()
-    typical = typical_move(move)
-    typical_before = typical.shift(1)
-    lead_move, lead_typical = move[b], typical_before[b]
+
+    def column(values: np.ndarray, j: int) -> pd.Series:
+        return pd.Series(values[:, j])
+
+    # ---- the leader, once
+    l_close, l_high, l_low = column(bars.close, b), column(bars.high, b), column(bars.low, b)
+    l_volume = column(bars.quote_volume, b)
+    l_log = np.log(l_close)
+    lead_move = l_log.diff()
+    l_typical = _series_typical(lead_move)
+    lead_typical = l_typical.shift(1)
     score = (lead_move / lead_typical).to_numpy()
     with np.errstate(invalid="ignore"):
         direction = np.where(score >= threshold, 1, np.where(score <= -threshold, -1, 0))
     direction[:WARMUP] = 0
     rows = np.nonzero(direction)[0]
     usable = max(0, bars.n_bars - WARMUP)
+    n_rows, n_coins = len(rows), len(coins)
 
-    def at(frame: pd.DataFrame | pd.Series) -> np.ndarray:
-        """Rows of the impact bars; a market-wide series is repeated for every coin."""
-        values = frame.to_numpy()[rows]
-        return values[:, coins] if values.ndim == 2 else np.repeat(values[:, None], len(coins), axis=1)
+    def wide(values: np.ndarray) -> np.ndarray:
+        """A leader or market-wide value at the impact bars, repeated for every coin."""
+        return np.repeat(np.asarray(values, dtype=np.float64)[rows][:, None], n_coins, axis=1)
 
-    d = at(pd.Series(direction)).astype(np.float64)
-
-    # how the coin usually answers the leader, learned from the bars before this one
-    mean_l, mean_c = lead_move.rolling(VOL_WINDOW).mean(), move.rolling(VOL_WINDOW).mean()
-    cov = move.mul(lead_move, axis=0).rolling(VOL_WINDOW).mean() - mean_c.mul(mean_l, axis=0)
+    d = wide(direction)
+    mean_l = lead_move.rolling(VOL_WINDOW).mean()
     var_l = (lead_move * lead_move).rolling(VOL_WINDOW).mean() - mean_l * mean_l
-    var_c = (move * move).rolling(VOL_WINDOW).mean() - mean_c * mean_c
-    beta = cov.div(var_l, axis=0).clip(-1.0, 4.0).shift(1)
+    l_before = l_log.shift(1)
+    l_past = {k: l_before - l_log.shift(1 + k) for k in LOOKBACKS}
+    l_usual_volume = l_volume.rolling(VOL_WINDOW, min_periods=MIN_WINDOW).median().shift(1)
     with np.errstate(invalid="ignore", divide="ignore"):
-        corr = (cov / np.sqrt(var_c.mul(var_l, axis=0))).clip(-1.0, 1.0).shift(1)
-    own = move - beta.mul(lead_move, axis=0)          # the part of the coin's move the leader does not explain
-    own_typical = typical_move(own).shift(1)
+        l_surge = np.log(l_volume / l_usual_volume).replace([np.inf, -np.inf], np.nan).clip(-3.0, 5.0)
+    l_regime = (_series_typical(lead_move, SHORT_WINDOW, SHORT_WINDOW // 2) / l_typical).clip(0.0, 5.0)
 
     feats: dict[str, np.ndarray] = {}
-    feats["impact_size"] = np.abs(at(pd.Series(score)))
+    feats["impact_size"] = np.abs(wide(score))
     feats["direction"] = d
-    feats["coin_move"] = d * at(move / typical_before)
-    feats["lead"] = d * at(own / own_typical)
-    feats["beta"], feats["corr"] = at(beta), at(corr)
-
-    before = log_close.shift(1)
     for k in LOOKBACKS:
-        past = before - log_close.shift(1 + k)
-        scale = np.sqrt(k)
-        feats[f"btc_trend_{k}"] = d * at(past[b] / (lead_typical * scale))
-        feats[f"coin_trend_{k}"] = d * at(past / (typical_before * scale))
-        if k in RELATIVE_LOOKBACKS:
-            feats[f"rel_{k}"] = d * at((past - beta.mul(past[b], axis=0)) / (own_typical * scale))
-
-    usual_volume = volume.rolling(VOL_WINDOW, min_periods=MIN_WINDOW).median().shift(1)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        surge = np.log(volume / usual_volume).replace([np.inf, -np.inf], np.nan).clip(-3.0, 5.0)
-        liquidity = np.log(usual_volume.div(usual_volume[b], axis=0)).replace([np.inf, -np.inf], np.nan)
-    feats["btc_volume"], feats["coin_volume"] = at(surge[b]), at(surge)
-    recent = typical_move(move, SHORT_WINDOW, SHORT_WINDOW // 2)
-    regime = (recent / typical).clip(0.0, 5.0)
-    feats["btc_vol_regime"], feats["coin_vol_regime"] = at(regime[b]), at(regime)
-
+        feats[f"btc_trend_{k}"] = d * wide(l_past[k] / (lead_typical * np.sqrt(k)))
+    feats["btc_volume"] = wide(l_surge)
+    feats["btc_vol_regime"] = wide(l_regime)
     for k in (SHORT_WINDOW, VOL_WINDOW):
-        top, bottom = high.rolling(k).max().shift(1), low.rolling(k).min().shift(1)
+        position = wide(_range_position(l_close, l_high, l_low, k))
+        feats[f"btc_range_{k}"] = np.where(d > 0, position, 1.0 - position)
+    location = wide(_close_location(l_close, l_high, l_low))
+    feats["btc_close_loc"] = np.where(d > 0, location, 1.0 - location)
+
+    # ---- every coin, one at a time: only the values at the impact bars are kept
+    per_coin = ["coin_move", "lead", "beta", "corr"] + [f"coin_trend_{k}" for k in LOOKBACKS] \
+        + [f"rel_{k}" for k in RELATIVE_LOOKBACKS] + ["coin_volume", "coin_vol_regime", "liquidity",
+                                                       "coin_close_loc"] + [f"coin_range_{k}" for k in (SHORT_WINDOW, VOL_WINDOW)]
+    for name in per_coin:
+        feats[name] = np.full((n_rows, n_coins), np.nan)
+    unit, coin_ret = np.full((n_rows, n_coins), np.nan), np.full((n_rows, n_coins), np.nan)
+    sign = d[:, 0] if n_coins else np.empty(0)
+    for c, j in enumerate(coins):
+        close, high, low = column(bars.close, j), column(bars.high, j), column(bars.low, j)
+        volume = column(bars.quote_volume, j)
+        log_close = np.log(close)
+        move = log_close.diff()
+        typical = _series_typical(move)
+        typical_before = typical.shift(1)
+        # how the coin usually answers the leader, learned from the bars before this one
+        mean_c = move.rolling(VOL_WINDOW).mean()
+        cov = (move * lead_move).rolling(VOL_WINDOW).mean() - mean_c * mean_l
+        var_c = (move * move).rolling(VOL_WINDOW).mean() - mean_c * mean_c
+        beta = (cov / var_l).clip(-1.0, 4.0).shift(1)
         with np.errstate(invalid="ignore", divide="ignore"):
-            position = ((close - bottom) / (top - bottom)).clip(-0.5, 1.5)
-        feats[f"btc_range_{k}"] = np.where(d > 0, at(position[b]), 1.0 - at(position[b]))
-        feats[f"coin_range_{k}"] = np.where(d > 0, at(position), 1.0 - at(position))
-    with np.errstate(invalid="ignore", divide="ignore"):
-        location = ((close - low) / (high - low)).where(high > low, 0.5)
-    feats["btc_close_loc"] = np.where(d > 0, at(location[b]), 1.0 - at(location[b]))
-    feats["coin_close_loc"] = np.where(d > 0, at(location), 1.0 - at(location))
+            corr = (cov / np.sqrt(var_c * var_l)).clip(-1.0, 1.0).shift(1)
+        own = move - beta * lead_move          # the part of the coin's move the leader does not explain
+        own_typical = _series_typical(own).shift(1)
+
+        def at(series: pd.Series) -> np.ndarray:
+            return series.to_numpy(dtype=np.float64)[rows]
+
+        feats["coin_move"][:, c] = sign * at(move / typical_before)
+        feats["lead"][:, c] = sign * at(own / own_typical)
+        feats["beta"][:, c], feats["corr"][:, c] = at(beta), at(corr)
+        before = log_close.shift(1)
+        for k in LOOKBACKS:
+            past = before - log_close.shift(1 + k)
+            feats[f"coin_trend_{k}"][:, c] = sign * at(past / (typical_before * np.sqrt(k)))
+            if k in RELATIVE_LOOKBACKS:
+                feats[f"rel_{k}"][:, c] = sign * at((past - beta * l_past[k]) / (own_typical * np.sqrt(k)))
+        usual_volume = volume.rolling(VOL_WINDOW, min_periods=MIN_WINDOW).median().shift(1)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            feats["coin_volume"][:, c] = at(np.log(volume / usual_volume).replace([np.inf, -np.inf], np.nan).clip(-3.0, 5.0))
+            feats["liquidity"][:, c] = at(np.log(usual_volume / l_usual_volume).replace([np.inf, -np.inf], np.nan))
+        feats["coin_vol_regime"][:, c] = at((_series_typical(move, SHORT_WINDOW, SHORT_WINDOW // 2) / typical).clip(0.0, 5.0))
+        for k in (SHORT_WINDOW, VOL_WINDOW):
+            position = at(_range_position(close, high, low, k))
+            feats[f"coin_range_{k}"][:, c] = np.where(sign > 0, position, 1.0 - position)
+        location = at(_close_location(close, high, low))
+        feats["coin_close_loc"][:, c] = np.where(sign > 0, location, 1.0 - location)
+        unit[:, c], coin_ret[:, c] = at(typical), at(move)
 
     ups = pd.Series((direction > 0).astype(np.float64)).rolling(RECENT_BARS).sum().shift(1)
     downs = pd.Series((direction < 0).astype(np.float64)).rolling(RECENT_BARS).sum().shift(1)
-    feats["impacts_same"] = np.where(d > 0, at(ups), at(downs))
-    feats["impacts_opposite"] = np.where(d > 0, at(downs), at(ups))
+    feats["impacts_same"] = np.where(d > 0, wide(ups), wide(downs))
+    feats["impacts_opposite"] = np.where(d > 0, wide(downs), wide(ups))
 
     known = np.isfinite(feats["coin_move"])
     counted = known.sum(axis=1)
     share = np.where(counted > 0, ((feats["coin_move"] > 0) & known).sum(axis=1) / np.maximum(counted, 1), np.nan)
-    feats["breadth"] = np.repeat(share[:, None], len(coins), axis=1)
+    feats["breadth"] = np.repeat(share[:, None], n_coins, axis=1)
     feats["coin_rank"] = pd.DataFrame(feats["coin_move"]).rank(axis=1, pct=True).to_numpy()
 
     closes_at = bars.ts[rows] + bars.minutes * MS_PER_MINUTE
@@ -184,11 +238,10 @@ def find(bars: Bars, leader: str, threshold: float) -> Events:
     weekday = ((closes_at // MS_PER_DAY) + 3) % 7      # 1 January 1970 was a Thursday; Monday is 0
     for name, values in (("hour_sin", np.sin(angle)), ("hour_cos", np.cos(angle)),
                          ("weekend", (weekday >= 5).astype(np.float64))):
-        feats[name] = np.repeat(values[:, None], len(coins), axis=1)
-    feats["liquidity"] = at(liquidity)
+        feats[name] = np.repeat(values[:, None], n_coins, axis=1)
 
-    unit = np.maximum(at(typical), MIN_UNIT)
-    coin_ret, lead_ret = at(move), at(lead_move)
+    unit = np.maximum(unit, MIN_UNIT)
+    lead_ret = wide(lead_move)
     stacked = np.stack([feats[name] for name in FEATURES], axis=2).astype(np.float64)
     stacked[~np.isfinite(stacked)] = np.nan
     ok = np.isfinite(stacked).all(axis=2) & np.isfinite(unit) & np.isfinite(coin_ret)
@@ -226,22 +279,37 @@ def add_outcomes(events: Events, minutes: Minutes, delay: int = 1) -> Events:
     """Fill in the entry of every event and the move that followed it.
 
     The entry is the close of the minute ``delay`` minutes after the impact bar closed. ``fwd``
-    holds the log return from that entry to the close of the bar 1, 3, 6, 12 and 24 bars after
-    the impact. Events whose horizon runs past the end of the data stay unanswered (NaN).
+    holds the log return from that entry to 1, 3, 6, 12 and 24 bars later: a trade held for that
+    many bars, on the clock the strategy builder uses. ``after`` holds the log return from the
+    close of the impact bar itself to 1, 2, 3 and 5 minutes later. Events whose horizon runs past
+    the end of the data stay unanswered (NaN).
     """
     step = TIMEFRAMES[events.timeframe]
-    entry_idx = (events.bar + 1) * step - 1 + int(delay)
+    close_idx = (events.bar + 1) * step - 1          # the minute in which the impact bar closed
+    entry_idx = close_idx + int(delay)
+
+    def price(idx: np.ndarray, known: np.ndarray) -> np.ndarray:
+        return minutes.close[idx[known], events.col[known]].astype(np.float64)
+
     inside = entry_idx < minutes.n
-    safe = np.where(inside, entry_idx, 0)
-    entry = np.where(inside, minutes.close[safe, events.col].astype(np.float64), np.nan)
+    entry = np.full(events.n, np.nan)
+    entry[inside] = price(entry_idx, inside)
     fwd = np.full((events.n, len(HORIZONS)), np.nan)
     for i, horizon in enumerate(HORIZONS):
-        exit_idx = (events.bar + 1 + horizon) * step - 1
-        known = inside & (exit_idx < minutes.n) & (exit_idx > entry_idx)
+        exit_idx = entry_idx + horizon * step
+        known = exit_idx < minutes.n
         with np.errstate(invalid="ignore", divide="ignore"):
-            fwd[known, i] = np.log(minutes.close[exit_idx[known], events.col[known]].astype(np.float64) / entry[known])
+            fwd[known, i] = np.log(price(exit_idx, known) / entry[known])
+    seen = close_idx < minutes.n
+    at_close = np.full(events.n, np.nan)
+    at_close[seen] = price(close_idx, seen)
+    after = np.full((events.n, len(FAST_MINUTES)), np.nan)
+    for i, k in enumerate(FAST_MINUTES):
+        known = close_idx + k < minutes.n
+        with np.errstate(invalid="ignore", divide="ignore"):
+            after[known, i] = np.log(price(close_idx + k, known) / at_close[known])
     reference = fwd[:, HORIZONS.index(REF_HORIZON)] * events.direction
-    events.entry_idx, events.entry, events.fwd = entry_idx.astype(np.int64), entry, fwd
+    events.entry_idx, events.entry, events.fwd, events.after = entry_idx.astype(np.int64), entry, fwd, after
     events.follow = np.where(np.isfinite(reference), (reference > 0).astype(np.float64), np.nan)
     return events
 

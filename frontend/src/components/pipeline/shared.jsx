@@ -1,11 +1,10 @@
-/** Pieces the four pipeline steps share: the trail across steps, saved-document lists, chips, the step's job. */
-import { useEffect, useState } from 'react';
-import { Box, Button, ButtonBase, Chip, IconButton, Paper, TableCell, TableRow, Tooltip, Typography } from '@mui/material';
+/** Pieces the four pipeline steps share: the trail across steps, saved-document lists, chips. */
+import { useState } from 'react';
+import { Alert, Box, Button, ButtonBase, Chip, IconButton, Paper, TableCell, TableRow, Tooltip, Typography } from '@mui/material';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import DeleteIcon from '@mui/icons-material/Delete';
-import api from '../../services/api';
-import { useJob, findActiveJob } from '../../hooks/useJob';
-import { JOB_KIND, SIDE, coinsText, idTime, times } from '../../utils/pipeline';
+import { usePipeline } from '../../hooks/usePipeline';
+import { SIDE, coinsText, entryShort, idTime, times } from '../../utils/pipeline';
 import DataTable from '../common/DataTable';
 
 /** BUY or SELL in the colour used for it everywhere. */
@@ -22,27 +21,6 @@ export function EdgeChip({ edge }) {
     : <Chip size="small" variant="outlined" label="No tested edge" />;
 }
 
-/**
- * The study, training and strategy that belong together, starting from the one being looked at.
- * Upstream it follows the ids each document carries; downstream it takes the newest one made from it.
- */
-export function lineage(lists, kind, id) {
-  const find = (name, itemId) => (lists[name] || []).find((item) => item.id === itemId) || null;
-  const newest = (name, key, parentId) => (parentId ? (lists[name] || []).find((item) => item[key] === parentId) || null : null);
-  if (kind === 'strategy') {
-    const strategy = find('strategy', id);
-    const training = strategy ? find('training', strategy.training_id) : null;
-    return { strategy, training, analysis: find('analysis', strategy?.analysis_id || training?.analysis_id) };
-  }
-  if (kind === 'training') {
-    const training = find('training', id);
-    return { training, analysis: training ? find('analysis', training.analysis_id) : null, strategy: newest('strategy', 'training_id', id) };
-  }
-  const analysis = find('analysis', id);
-  const training = newest('training', 'analysis_id', analysis?.id);
-  return { analysis, training, strategy: newest('strategy', 'training_id', training?.id) };
-}
-
 const STEPS = [
   { key: 'analysis', title: 'Study', path: '/analysis' },
   { key: 'training', title: 'Training', path: '/training' },
@@ -50,26 +28,37 @@ const STEPS = [
   { key: 'live', title: 'Live', path: '/live' },
 ];
 
-function trailText(key, item) {
+function trailText(key, item, before) {
   if (key === 'live') return item ? 'signals of this strategy' : 'needs a strategy';
-  if (!item) return 'none yet';
-  // the impact threshold is fixed by the study and used unchanged by every step after it
-  if (key === 'analysis') return `${item.coins?.length ?? 0} coins · impacts from ${times(item.threshold)} · ${item.start} → ${item.end}`;
+  if (!item) return before ? 'none made from it yet' : 'none yet';
+  // the impact threshold and the entry are fixed by the study and used unchanged by every step after it
+  if (key === 'analysis') {
+    return `${item.coins?.length ?? 0} coins · impacts from ${times(item.threshold)} · entry ${entryShort(item.delay_minutes)} · ${item.start} → ${item.end}`;
+  }
   if (key === 'training') return `${item.patterns} patterns tested · ${item.edges} with an edge`;
   return `${item.name ? `${item.name} · ` : ''}${item.built} of ${item.patterns} built · ${item.edges} with an edge`;
 }
 
+/** The bars a step carries: what was studied, trained, built, and so what is watched live. */
+function trailBars(item) {
+  const bars = item?.timeframes || [];
+  return bars.length ? `Bars: ${bars.join(', ')}` : '';
+}
+
 /**
- * Where a result comes from: the study, the training made from it, the strategy built on that.
- * `analysis`, `training` and `strategy` are list entries (or null); `current` is the step shown.
+ * The chain in view: the study, the training made from it, the strategy built on that, and its
+ * live signals. It is the same on every step tab; `current` is the step shown. Each box names the
+ * bars that step carries, so a timeframe that drops out between two steps is seen where it drops.
  */
-export function Trail({ current, analysis, training, strategy, onNavigate }) {
-  const items = { analysis, training, strategy, live: strategy };
+export function Trail({ current, onNavigate }) {
+  const { chain } = usePipeline();
+  const items = { ...chain, live: chain.strategy };
   return (
     <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'stretch', gap: 1, mb: 3 }} aria-label="Where this comes from">
       {STEPS.map((step, index) => {
         const item = items[step.key];
         const active = step.key === current;
+        const text = trailText(step.key, item, index > 0 && Boolean(items[STEPS[index - 1].key]));
         return (
           <Box key={step.key} sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: { xs: '1 1 45%', md: '1 1 200px' }, minWidth: 0 }}>
             <ButtonBase onClick={() => onNavigate && onNavigate(step.path)} disabled={active || !onNavigate}
@@ -81,7 +70,10 @@ export function Trail({ current, analysis, training, strategy, onNavigate }) {
                 <Typography variant="caption" color={active ? 'primary' : 'text.secondary'} sx={{ fontWeight: 600 }} component="div">
                   {step.title}{item && step.key !== 'live' ? ` · ${idTime(item.id)}` : ''}
                 </Typography>
-                <Typography variant="body2" noWrap title={trailText(step.key, item)}>{trailText(step.key, item)}</Typography>
+                <Typography variant="body2" noWrap title={text}>{text}</Typography>
+                <Typography variant="caption" color="text.secondary" noWrap component="div" sx={{ minHeight: 20 }}>
+                  {trailBars(item)}
+                </Typography>
               </Paper>
             </ButtonBase>
             {index < STEPS.length - 1 && <ArrowForwardIcon fontSize="small" color="disabled" sx={{ display: { xs: 'none', md: 'block' } }} />}
@@ -157,31 +149,13 @@ export function useDelete(kind, what, remove, log) {
 }
 
 /**
- * The background job of one step ('analysis', 'training', 'strategy'): picks up a job that is
- * already running after a page reload, starts new ones, and calls `onDone(job)` when one ends.
+ * What a step tab shows when the chain in view has nothing at this step yet: the document it would
+ * be made from is named, so it is clear why the report below is empty and what fills it.
  */
-export function useStepJob(kind, onDone) {
-  const [jobId, setJobId] = useState(null);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    findActiveJob(JOB_KIND[kind]).then((id) => id && setJobId(id));
-  }, [kind]);
-
-  const job = useJob(jobId, onDone);
-  const busy = Boolean(job) && (job.status === 'queued' || job.status === 'running');
-
-  const start = async (body) => {
-    setError('');
-    try {
-      const started = await api.pipelineStart(kind, body);
-      setJobId(started.id);
-      return started;
-    } catch (e) {
-      setError(e.message);
-      return null;
-    }
-  };
-
-  return { job, busy, start, error, clearError: () => setError('') };
+export function NothingYet({ what, from, action }) {
+  return (
+    <Alert severity="info" sx={{ mb: 3 }}>
+      {from ? `No ${what} has been made from ${from} yet. ${action}` : `There is no ${what} yet. ${action}`}
+    </Alert>
+  );
 }

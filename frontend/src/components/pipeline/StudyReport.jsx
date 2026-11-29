@@ -4,13 +4,14 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { CHART_COLORS, VALUE_FORMATS, groupedBarOptions, xyOptions } from '../../theme/charts';
 import { SHARE_EDGES } from '../../theme/heat';
 import { intFmt, num, pct } from '../../utils/format';
-import { TF_NAME, barsToTime, times } from '../../utils/pipeline';
+import { TF_NAME, barsToTime, entryText, times } from '../../utils/pipeline';
 import Chart from '../common/Chart';
 import DataTable from '../common/DataTable';
 import HeatGrid from '../common/HeatGrid';
 import SectionCard from '../common/SectionCard';
 import SectionTitle from '../common/SectionTitle';
 import { Delta, TileRow } from '../common/values';
+import FollowSpeed from './FollowSpeed';
 
 const SIDES = [{ key: 'up', label: 'After a Bitcoin jump', sign: 1 }, { key: 'down', label: 'After a Bitcoin drop', sign: -1 }];
 const asShare = (value) => `${Math.round(value * 100)}%`;
@@ -35,7 +36,7 @@ function Overview({ study }) {
       {SIDES.map((side) => (
         <Grid item xs={12} lg={6} key={side.key}>
           <SectionTitle title={side.label}
-            note={`Average move of each coin over the next ${first.ref_horizon} bars, from an entry a minute after the bar closed.`} />
+            note={`Average move of each coin over the ${first.ref_horizon} bars after the entry, ${entryText(study.settings.delay_minutes)}.`} />
           <HeatGrid corner="coin \ bars"
             columns={tfs.map((tf) => `${tf} · next ${barsToTime(tf, first.ref_horizon)}`)}
             rows={rows(side)} format={(value) => pct(value, 2)} edges={SHARE_EDGES}
@@ -67,12 +68,12 @@ function TimeframeDetail({ study, tf }) {
       <Grid container spacing={3}>
         <Grid item xs={12} lg={5}>
           <SectionTitle title="What followed, all coins"
-            note={`Average move after the entry, by bars since the impact. One bar is ${barsToTime(tf, 1)}.`} />
+            note={`Average move from the entry (${entryText(study.settings.delay_minutes)}), by bars held. One bar is ${barsToTime(tf, 1)}.`} />
           <Chart options={xyOptions({
             series: SIDES.map((side, i) => ({
               name: side.label, color: i === 0 ? CHART_COLORS.accent : CHART_COLORS.alternate, points: path(side), markers: true,
             })),
-            x: { title: 'Bars after the impact', tick: 6, min: 0 },
+            x: { title: 'Bars after the entry', tick: 6, min: 0 },
             y: { title: 'Average move', suffix: '%', format: VALUE_FORMATS.signedPercent2, mark: { value: 0 } },
           })} />
         </Grid>
@@ -121,7 +122,7 @@ function TimeframeDetail({ study, tf }) {
 }
 
 /** A saved study: where coins went after Bitcoin impacts, over the whole period at once. */
-function StudyReport({ study, onTrain }) {
+function StudyReport({ study, onTrain, costBps }) {
   const tfs = Object.keys(study.timeframes);
   const [tf, setTf] = useState(tfs[0]);
   const shown = tfs.includes(tf) ? tf : tfs[0];
@@ -131,7 +132,7 @@ function StudyReport({ study, onTrain }) {
     <>
       <SectionCard
         title="What the study found"
-        subtitle={`${settings.coins.length} coins against ${settings.leader}, ${settings.start} to ${summary.end}. An impact is a ${settings.leader} bar of at least ${settings.threshold} times its usual move; the entry is ${settings.delay_minutes} minute after the bar closes.`}
+        subtitle={`${settings.coins.length} coins against ${settings.leader}, ${settings.start} to ${summary.end}. An impact is a ${settings.leader} bar of at least ${settings.threshold} times its usual move; a trade is entered ${entryText(settings.delay_minutes)}.`}
         actions={onTrain && (
           <Button variant="contained" endIcon={<ArrowForwardIcon />} onClick={onTrain} sx={{ textTransform: 'none' }}>
             Train on this study
@@ -166,6 +167,8 @@ function StudyReport({ study, onTrain }) {
           </>
         )}
       </SectionCard>
+
+      <FollowSpeed study={study} costBps={costBps} />
 
       <SectionCard
         title="One timeframe in detail"

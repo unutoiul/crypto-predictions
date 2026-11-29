@@ -1,7 +1,7 @@
-"""LightGBM binary classifiers for the entry and hold decisions (Eq. 5 of the paper).
+"""LightGBM binary classifiers, used by the pipeline's training and the trade desk's forecasts.
 
-Each model answers one question about the next bar: "will the alt's return exceed the
-threshold?". Training is deterministic for a given seed and thread count.
+Each model answers one yes-or-no question about what follows, such as "does the coin go on in
+Bitcoin's direction?". Training is deterministic for a given seed and thread count.
 """
 from __future__ import annotations
 

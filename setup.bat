@@ -52,12 +52,11 @@ echo.
 echo   start.bat            starts the backend and the web app and opens the browser
 echo.
 echo   In the web app:
-echo     1. Data Download       - download the research data sets
-echo     2. Lag Analysis        - see which coins react to Bitcoin with a delay
-echo     3. Training ^& Backtest - train the models and test the strategy
-echo     4. Live Dashboard      - watch the trained models on live prices
-echo.
-echo   Command line:  cd backend ^&^& venv\Scripts\python -m crypto_compare --help
+echo     1. Data Download   - download the one-minute price history of the coins
+echo     2. Analysis        - study what coins do after large Bitcoin moves
+echo     3. Training        - rank the patterns on months they were not fitted to
+echo     4. Backtest        - build and test a stop and three targets for chosen patterns
+echo     5. Live Dashboard  - watch the strategy's signals on live prices
 echo.
 pause
 exit /b 0

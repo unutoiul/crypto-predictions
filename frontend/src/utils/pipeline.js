@@ -36,6 +36,18 @@ export function coinsText(coins, show = 3) {
 /** A multiple of the typical move: 1.5× */
 export const times = (value, digits = 2) => (Number.isFinite(value) ? `${Number(value.toFixed(digits))}×` : '–');
 
+/**
+ * When a trade is entered after the impact bar closed. The study fixes it and every later step
+ * uses it; a study saved before it could be chosen entered a minute after the close.
+ */
+const delayOf = (minutes) => (Number.isFinite(minutes) ? minutes : 1);
+export const entryShort = (minutes) => (delayOf(minutes) === 0 ? 'at the close' : `${delayOf(minutes)} min after`);
+export function entryText(minutes) {
+  const delay = delayOf(minutes);
+  if (delay === 0) return 'at the close of the bar';
+  return delay === 1 ? 'a minute after the bar closes' : `${delay} minutes after the bar closes`;
+}
+
 /** Key of a pattern on a timeframe, used to remember which ones are chosen for the backtest. */
 export const patternId = (timeframe, key) => `${timeframe}|${key}`;
 export const splitPatternId = (id) => {

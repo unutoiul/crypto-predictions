@@ -1,24 +1,25 @@
 import { useMemo, useState } from 'react';
 import {
-  Alert, Box, Button, CircularProgress, FormControl, InputAdornment, InputLabel, MenuItem, Select, TextField,
-  ToggleButton, ToggleButtonGroup, Typography,
+  Alert, Box, Button, CircularProgress, FormControl, InputAdornment, InputLabel, MenuItem, Select, TableCell, TableRow,
+  TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from '@mui/material';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import { usePipeline, usePipelineDocument } from '../hooks/usePipeline';
+import { usePipeline, usePipelineDocument, useStepJob } from '../hooks/usePipeline';
 import { intFmt, num, pct } from '../utils/format';
-import { coinsText, idTime, times } from '../utils/pipeline';
+import { barsToTime, coinsText, entryShort, entryText, idTime, times } from '../utils/pipeline';
+import DataTable from '../components/common/DataTable';
 import JobProgress from '../components/common/JobProgress';
 import Loading from '../components/common/Loading';
 import PageHeader from '../components/common/PageHeader';
 import SectionCard from '../components/common/SectionCard';
-import { TileRow } from '../components/common/values';
+import SectionTitle from '../components/common/SectionTitle';
+import { Delta, TileRow } from '../components/common/values';
 import ModelReport from '../components/pipeline/ModelReport';
 import PatternDetail from '../components/pipeline/PatternDetail';
-import PatternTable, { defaultPicks, rankedPatterns } from '../components/pipeline/PatternTable';
-import { SavedList, SideChip, Trail, coinsCell, lineage, useDelete, useStepJob } from '../components/pipeline/shared';
+import PatternTable, { PICKS_PER_TIMEFRAME, defaultPicks, rankedPatterns } from '../components/pipeline/PatternTable';
+import { NothingYet, SavedList, SideChip, Trail, coinsCell, useDelete } from '../components/pipeline/shared';
 
-const DEFAULT_PICKS = 6;
 const skillRange = (auc) => {
   const values = Object.values(auc || {});
   if (!values.length) return '–';
@@ -30,7 +31,9 @@ const COLUMNS = [
   { label: 'Study', align: 'left', render: (row) => idTime(row.analysis_id) || row.analysis_id },
   { label: 'Coins', align: 'left', render: coinsCell },
   { label: 'Period', align: 'left', render: (row) => `${row.start} → ${row.end}` },
+  { label: 'Bars', align: 'left', render: (row) => (row.timeframes || []).join(', ') },
   { label: 'Impact from', render: (row) => times(row.threshold) },
+  { label: 'Entry', align: 'left', render: (row) => entryShort(row.delay_minutes) },
   { label: 'Cost', render: (row) => pct(row.cost_bps / 1e4, 2, false) },
   { label: 'Model skill', render: (row) => skillRange(row.auc) },
   { label: 'Patterns that paid', render: (row) => `${row.edges} of ${row.patterns}` },
@@ -41,6 +44,71 @@ const COLUMNS = [
       : '–'),
   },
 ];
+
+const HELP = {
+  held: { meaning: 'How long every trade of the test is held: the same number of bars on every timeframe, so much shorter on fast bars.',
+    example: '12 bars are 12 minutes on 1-minute bars and 12 hours on 1-hour bars.' },
+  typical: { meaning: 'The size of move a coin typically makes while the trade is open, up or down.',
+    example: '±0.09% means a coin at $100 is usually within 9 cents of the entry when the trade closes.' },
+  costShare: { meaning: 'The round-trip cost divided by the typical move over the trade. Above 1, the cost is larger than the move the trade is trying to catch.',
+    example: '2.8× means a trade must move 2.8 typical moves the right way just to pay its costs.' },
+  before: { meaning: 'The average result of the pattern’s trades on unseen months before the cost is taken off: what the pattern itself is worth.',
+    example: '+0.01% before costs and −0.24% after: the pattern points the right way, the cost is larger.' },
+};
+
+/**
+ * Why the timeframes end up where they do in the ranking: every trade pays the same cost, but the
+ * move a trade can catch grows with the bar. One row per timeframe, each with its own best pattern.
+ */
+function TimeframesCompared({ training }) {
+  const { rules, settings } = training;
+  const cost = settings.cost_bps / 1e4;
+  const rows = Object.entries(training.timeframes).map(([tf, info]) => {
+    const traded = info.patterns.filter((row) => row.oos.n > 0);
+    const best = [...traded].sort((a, b) => b.oos.net - a.oos.net)[0];
+    return { tf, info, best, edges: info.patterns.filter((row) => row.oos.edge).length };
+  });
+  const [fast, slow] = [rows[0], rows[rows.length - 1]];
+  const share = (row) => cost / row.info.typical_ref_move;
+  return (
+    <>
+      <SectionTitle title="Timeframes compared"
+        note={`Every trade of the test is entered ${entryText(settings.delay_minutes)}, held ${rules.ref_horizon} bars and charged ${pct(cost, 2, false)}. The same cost weighs much more on fast bars, where a trade has minutes to move.`} />
+      {rows.length > 1 && cost > 0 && share(fast) > 1 && (
+        <Alert severity="info" sx={{ mb: 1 }}>
+          On {fast.tf} bars a trade lasts {barsToTime(fast.tf, rules.ref_horizon)} and a coin typically moves
+          ±{pct(fast.info.typical_ref_move, 2, false)} in that time: the {pct(cost, 2, false)} cost is {times(share(fast), 1)} that
+          move. On {slow.tf} bars it lasts {barsToTime(slow.tf, rules.ref_horizon)} and the typical move is
+          ±{pct(slow.info.typical_ref_move, 2, false)}: {times(1 / share(slow), 1)} the cost. So in one list ranked
+          after costs the fast bars come last, even where their patterns point the right way before costs. Each
+          timeframe has its own row here, and the bars buttons above the pattern table rank one timeframe on its own.
+        </Alert>
+      )}
+      <DataTable columns={[{ label: 'Bars', align: 'left' }, { label: 'Each trade lasts', align: 'right', help: HELP.held },
+        'Cases tested', { label: 'Typical move by then', align: 'right', help: HELP.typical },
+        { label: 'Cost against that move', align: 'right', help: HELP.costShare }, 'Model skill',
+        { label: 'Its best pattern', align: 'left' }, { label: 'Before costs, per trade', align: 'right', help: HELP.before },
+        'After costs, per trade', 'Patterns with a tested edge']}>
+        {rows.map(({ tf, info, best, edges }) => (
+          <TableRow key={tf} hover>
+            <TableCell>{tf}</TableCell>
+            <TableCell align="right">{barsToTime(tf, rules.ref_horizon)}</TableCell>
+            <TableCell align="right">{intFmt(info.scored)}</TableCell>
+            <TableCell align="right">±{pct(info.typical_ref_move, 2, false)}</TableCell>
+            <TableCell align="right">{cost > 0 ? times(cost / info.typical_ref_move, 1) : '–'}</TableCell>
+            <TableCell align="right">{num(info.auc, 3)}</TableCell>
+            <TableCell sx={{ whiteSpace: 'normal', minWidth: 200 }}>
+              {best ? <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><SideChip side={best.side} variant="outlined" />{best.label}</Box> : '–'}
+            </TableCell>
+            <TableCell align="right">{best ? <Delta value={best.oos.net + cost} digits={3} /> : '–'}</TableCell>
+            <TableCell align="right">{best ? <Delta value={best.oos.net} digits={2} /> : '–'}</TableCell>
+            <TableCell align="right">{edges} of {info.patterns.length}</TableCell>
+          </TableRow>
+        ))}
+      </DataTable>
+    </>
+  );
+}
 
 function TrainingReport({ training, picks, onPicks, onBacktest }) {
   const tfs = Object.keys(training.timeframes);
@@ -63,7 +131,7 @@ function TrainingReport({ training, picks, onPicks, onBacktest }) {
     <>
       <SectionCard
         title="Patterns, best first"
-        subtitle={`Each pattern was traded on ${training.data.test_months} test months it had not been fitted to: in the direction that paid before the month began, held ${rules.ref_horizon} bars, with ${pct(cost, 2, false)} taken off for costs. Tick the ones to carry into the backtest.`}
+        subtitle={`Each pattern was traded on ${training.data.test_months} test months it had not been fitted to: in the direction that paid before the month began, entered ${entryText(settings.delay_minutes)}, held ${rules.ref_horizon} bars, with ${pct(cost, 2, false)} taken off for costs. Tick the ones to carry into the backtest.`}
         actions={(
           <Button variant="contained" endIcon={<ArrowForwardIcon />} onClick={onBacktest} disabled={picks.length === 0}
             sx={{ textTransform: 'none' }}>
@@ -90,23 +158,26 @@ function TrainingReport({ training, picks, onPicks, onBacktest }) {
           { label: 'Patterns with a tested edge', value: `${paid.length} of ${all.length}`, note: 'on months not seen' },
           { label: 'Model skill', value: skillRange(summary.auc), note: '0.50 is a coin flip' },
         ]} />
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mt: 2, mb: 1 }}>
+        <TimeframesCompared training={training} />
+        <SectionTitle title="Every pattern"
+          note="Ranked after costs over all the bars together, or over one timeframe with the buttons. “Before costs” is what the pattern itself is worth; the difference to “after costs” is the round trip." />
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 1 }}>
           <ToggleButtonGroup size="small" exclusive value={filter} onChange={(event, value) => value && setFilter(value)} aria-label="Bars">
             <ToggleButton value="all" sx={{ textTransform: 'none' }}>All bars</ToggleButton>
             {tfs.map((tf) => <ToggleButton key={tf} value={tf} sx={{ minWidth: 52, textTransform: 'none' }}>{tf}</ToggleButton>)}
           </ToggleButtonGroup>
           <Box sx={{ flexGrow: 1 }} />
           <Typography variant="body2" color="text.secondary">For the backtest:</Typography>
-          <Button size="small" onClick={() => onPicks(all.slice(0, DEFAULT_PICKS).map((row) => row.id))}>Top {DEFAULT_PICKS}</Button>
+          <Button size="small" onClick={() => onPicks(defaultPicks(training))}>Best {PICKS_PER_TIMEFRAME} of each timeframe</Button>
           <Button size="small" disabled={!paid.length} onClick={() => onPicks(paid.map((row) => row.id))}>With a tested edge</Button>
           <Button size="small" disabled={!picks.length} onClick={() => onPicks([])}>None</Button>
         </Box>
-        <PatternTable rows={rows} chosen={chosen} onToggle={toggle} openId={open?.id} onOpen={setOpenId} />
+        <PatternTable rows={rows} chosen={chosen} onToggle={toggle} openId={open?.id} onOpen={setOpenId} cost={cost} />
       </SectionCard>
 
       {open && (
         <SectionCard title={`${open.timeframe} bars: ${open.label}`} subtitle="The pattern selected in the table above.">
-          <PatternDetail row={open} rules={rules} costBps={settings.cost_bps} />
+          <PatternDetail row={open} rules={rules} costBps={settings.cost_bps} delay={settings.delay_minutes} />
         </SectionCard>
       )}
 
@@ -127,31 +198,19 @@ function TrainingReport({ training, picks, onPicks, onBacktest }) {
 
 /** Step 3: rank the patterns of a study on months not seen, and train the model behind the percentages. */
 function Patterns({ onAddLog, onNavigate }) {
-  const { options, lists, selected, select, reload, remove, chosen, choose, error, clearError } = usePipeline('analysis', 'training', 'strategy');
-  const [studyId, setStudyId] = useState('');
+  const { options, lists, ready, chain, selected, select, remove, chosen, choose, error, clearError } = usePipeline();
   const [cost, setCost] = useState('');
   const log = (message, type = 'info') => onAddLog && onAddLog(message, type);
-  const step = useStepJob('training', (finished) => {
-    if (finished.status === 'completed' && finished.result) {
-      log(`Training ${finished.result.id} finished`, 'success');
-      reload('training', finished.result.id);
-    } else if (finished.status === 'failed') {
-      log(`Training failed: ${finished.error}`, 'error');
-    }
-  });
+  const step = useStepJob('training');
   const deletion = useDelete('training', 'training', remove, log);
   const { document: training, loading, error: loadError } = usePipelineDocument('training', selected.training);
   const studies = lists.analysis || [];
   const trainings = lists.training;
-  const study = studies.find((item) => item.id === (studyId || selected.analysis)) || studies[0];
+  const study = chain.analysis;                 // the study in view is the one training starts from
   const costShown = cost === '' && options ? options.defaults.cost_bps / 100 : cost;
-  const chain = lineage(lists, 'training', selected.training);
   const picks = training ? (chosen[training.id] ?? defaultPicks(training)) : [];
 
-  const start = async () => {
-    const started = await step.start({ analysis_id: study.id, cost_bps: Math.round(Number(costShown) * 10000) / 100 });
-    if (started) log(`Started: ${started.title}`);
-  };
+  const start = () => step.start({ analysis_id: study.id, cost_bps: Math.round(Number(costShown) * 10000) / 100 });
   const backtest = () => {
     choose(training.id, picks);
     onNavigate('/backtest');
@@ -167,10 +226,10 @@ function Patterns({ onAddLog, onNavigate }) {
         probability behind each signal. The result is a ranking, best first, to choose from for the{' '}
         <strong>Backtest</strong>.
       </PageHeader>
-      <Trail current="training" {...chain} onNavigate={onNavigate} />
+      <Trail current="training" onNavigate={onNavigate} />
 
       <SectionCard title="Train on a study"
-        subtitle="Training uses the coins, period, timeframes and impact threshold of the study. Two years for a dozen coins take about a minute and a half.">
+        subtitle="Training uses the coins, period, timeframes, impact threshold and entry of the study, on every one of its timeframes. Two years for a dozen coins take about a minute and a half; with 1-minute bars about five.">
         {lists.analysis && studies.length === 0 ? (
           <Alert severity="info" action={<Button color="inherit" size="small" onClick={() => onNavigate('/analysis')}>Open Analysis</Button>}>
             There is no study to train on yet. Run one in the Analysis tab first.
@@ -179,10 +238,10 @@ function Patterns({ onAddLog, onNavigate }) {
           <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 2 }}>
             <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 420 }, maxWidth: '100%' }}>
               <InputLabel id="training-study">Study</InputLabel>
-              <Select labelId="training-study" label="Study" value={study?.id || ''} onChange={(e) => setStudyId(e.target.value)}>
+              <Select labelId="training-study" label="Study" value={study?.id || ''} onChange={(e) => select('analysis', e.target.value)}>
                 {studies.map((item) => (
                   <MenuItem key={item.id} value={item.id}>
-                    {idTime(item.id)} · {coinsText(item.coins, 2)} · impacts from {times(item.threshold)} · {item.start} → {item.end}
+                    {idTime(item.id)} · {coinsText(item.coins, 2)} · {(item.timeframes || []).join(', ')} · impacts from {times(item.threshold)} · entry {entryShort(item.delay_minutes)}
                   </MenuItem>
                 ))}
               </Select>
@@ -212,6 +271,10 @@ function Patterns({ onAddLog, onNavigate }) {
         )}
       </SectionCard>
 
+      {ready && study && !selected.training && (
+        <NothingYet what="training" from={`the study of ${idTime(study.id)}`}
+          action="Select Start training above, or pick another study or a saved training." />
+      )}
       {selected.training && !training && loading && <Loading py={4} />}
       {training && (
         <TrainingReport key={training.id} training={training} picks={picks} onPicks={(ids) => choose(training.id, ids)}

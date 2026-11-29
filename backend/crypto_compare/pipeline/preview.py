@@ -64,7 +64,7 @@ def impacts(settings: dict[str, Any], defaults: dict[str, Any], *, data_store: P
         first = np.flatnonzero(np.r_[True, day[1:] != day[:-1]])
         day_level, day_start = np.maximum.reduceat(level, first), closed[first]
 
-        wait = outcome_wait_ms(tf)
+        wait = outcome_wait_ms(tf, settings.get("delay_minutes", 0))
         scored = np.zeros(len(grid), dtype=np.int64)
         days = np.zeros(len(grid), dtype=np.int64)
         for lo, hi in windows:

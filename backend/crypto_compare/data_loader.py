@@ -1,4 +1,4 @@
-"""Binance spot 1-minute klines: download, Parquet storage, aligned loading.
+"""Binance spot 1-minute klines: download, Parquet storage, loading, deletion.
 
 Source of truth is the Binance Public Data repository (https://data.binance.vision),
 which publishes one zip per symbol per month (and per day for the current month).
@@ -24,7 +24,6 @@ import shutil
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable
@@ -64,7 +63,6 @@ RAW_COLUMNS = [
 ]
 STORE_COLUMNS = ["open_time", "open", "high", "low", "close", "volume", "quote_volume", "trades"]
 FLOAT_COLUMNS = ["open", "high", "low", "close", "volume", "quote_volume"]
-PANEL_FIELDS = FLOAT_COLUMNS + ["trades"]
 
 # Millisecond epochs are ~1.7e12 and microsecond epochs ~1.7e15 for the 2020s.
 MICROSECOND_THRESHOLD = 10**14
@@ -370,49 +368,6 @@ def download(
     return [results[s] for s in symbols]
 
 
-def import_csv(path: str | Path, *, store: Path | None = None) -> dict:
-    """Ingest a CSV written by the app's Data Download tab (``BTC-USDT_1m_<from>_to_<to>.csv``)."""
-    path = Path(path)
-    parts = path.stem.split("_")
-    if len(parts) < 2 or parts[1] != INTERVAL:
-        raise DataError(f"{path.name}: only {INTERVAL} files can be imported")
-    pair = pair_symbol(parts[0])
-    df = pl.read_csv(path)
-    if "timestamp" not in df.columns:
-        raise DataError(f"{path.name}: missing 'timestamp' column")
-    df = _to_store_frame(df.rename({"timestamp": "open_time"}))
-    if df.height == 0:
-        return {"symbol": base_asset(pair), "pair": pair, "rows": 0, "months": []}
-
-    sym_dir = (store or store_dir()) / pair
-    manifest = _read_manifest(sym_dir, pair)
-    ts = df["open_time"].to_numpy()
-    months = []
-    today = utc_today()
-    for year, month in iter_months(parse_date(ms_to_iso(ts[0])), parse_date(ms_to_iso(ts[-1]))):
-        key = f"{year:04d}-{month:02d}"
-        first, last = month_bounds(year, month)
-        lo, hi = date_to_ms(first), date_to_ms(last) + MS_PER_DAY
-        chunk = df.filter((pl.col("open_time") >= lo) & (pl.col("open_time") < hi))
-        if chunk.height == 0:
-            continue
-        rows = _write_month(sym_dir, pair, key, [chunk])
-        entry = manifest["files"].get(key, {"complete": False, "days": [], "sources": []})
-        if not entry.get("complete"):
-            day_index = (chunk["open_time"].to_numpy() // MS_PER_DAY).astype(np.int64)
-            days, counts = np.unique(day_index, return_counts=True)
-            full = {date.fromordinal(int(d) + date(1970, 1, 1).toordinal()).isoformat()
-                    for d, c in zip(days, counts) if c >= 1440}
-            entry["days"] = sorted(set(entry.get("days", [])) | {d for d in full if d < today.isoformat()})
-        entry["rows"] = rows
-        entry.setdefault("sources", []).append({"source": "csv-import", "file": path.name, "rows": chunk.height})
-        entry["downloaded_at"] = utc_now().isoformat(timespec="seconds")
-        manifest["files"][key] = entry
-        months.append({"month": key, "rows": rows})
-    write_json(_manifest_path(sym_dir), manifest)
-    return {"symbol": base_asset(pair), "pair": pair, "rows": df.height, "months": months}
-
-
 # --------------------------------------------------------------------------- loading
 def load_klines(symbol: str, start: Any, end: Any, *, store: Path | None = None,
                 columns: tuple[str, ...] | None = None) -> pl.DataFrame:
@@ -495,123 +450,6 @@ def span(symbols: list[str], start: Any, end: Any, *, store: Path | None = None)
             if row["bars"][0]:
                 out[sym] = (int(row["first"][0]), int(row["last"][0]))
     return out
-
-
-@dataclass
-class Panel:
-    """Several symbols aligned on one event clock.
-
-    ``ts`` holds the bar open times that Binance actually published for at least one
-    symbol (no synthetic minutes). ``data[field]`` is a (bars, symbols) array. Bars a
-    symbol did not print are forward-filled from its previous close and flagged in
-    ``filled``; they carry zero volume and zero trades, so their return is 0.
-    """
-
-    symbols: list[str]
-    ts: np.ndarray
-    data: dict[str, np.ndarray]
-    filled: np.ndarray
-    quality: dict[str, Any] = field(default_factory=dict)
-
-    @property
-    def n_bars(self) -> int:
-        return int(self.ts.shape[0])
-
-    def index(self, symbol: str) -> int:
-        return self.symbols.index(base_asset(symbol))
-
-    def has(self, symbol: str) -> bool:
-        return base_asset(symbol) in self.symbols
-
-    def get(self, name: str, symbol: str) -> np.ndarray:
-        return self.data[name][:, self.index(symbol)]
-
-    def subset(self, mask: np.ndarray) -> "Panel":
-        """Rows selected by a boolean mask or an index array (quality stats are not recomputed)."""
-        return Panel(
-            symbols=list(self.symbols),
-            ts=self.ts[mask],
-            data={k: v[mask] for k, v in self.data.items()},
-            filled=self.filled[mask],
-            quality=self.quality,
-        )
-
-
-def _forward_fill(values: np.ndarray) -> np.ndarray:
-    """Forward-fill NaNs along axis 0 of a 1-D array (leading NaNs stay NaN)."""
-    mask = np.isnan(values)
-    idx = np.where(~mask, np.arange(len(values)), 0)
-    np.maximum.accumulate(idx, out=idx)
-    return values[idx]
-
-
-def load_panel(
-    symbols: list[str],
-    start: Any,
-    end: Any,
-    *,
-    store: Path | None = None,
-    require: bool = True,
-) -> Panel:
-    """Load and align symbols over [start, end]. Symbols with no data raise unless ``require=False``."""
-    symbols = list(dict.fromkeys(base_asset(s) for s in symbols))
-    frames: dict[str, pl.DataFrame] = {}
-    missing = []
-    for sym in symbols:
-        df = load_klines(sym, start, end, store=store)
-        if df.height == 0:
-            missing.append(sym)
-        else:
-            frames[sym] = df
-    if missing and require:
-        raise DataError(
-            f"no stored data for {', '.join(missing)} between {parse_date(start)} and {parse_date(end)}; "
-            "download it first (Data Download tab or `python -m crypto_compare download-data`)"
-        )
-    if not frames:
-        raise DataError("no data available for the requested symbols and dates")
-
-    present = [s for s in symbols if s in frames]
-    clock = np.unique(np.concatenate([frames[s]["open_time"].to_numpy() for s in present]))
-    n_bars, n_sym = len(clock), len(present)
-    data = {name: np.full((n_bars, n_sym), np.nan) for name in PANEL_FIELDS}
-    filled = np.ones((n_bars, n_sym), dtype=bool)
-    expected = int((date_to_ms(parse_date(end)) + MS_PER_DAY - date_to_ms(parse_date(start))) // MS_PER_MINUTE)
-    quality: dict[str, Any] = {"symbols": {}}
-
-    for j, sym in enumerate(present):
-        df = frames[sym]
-        pos = np.searchsorted(clock, df["open_time"].to_numpy())
-        filled[pos, j] = False
-        for name in PANEL_FIELDS:
-            data[name][pos, j] = df[name].to_numpy().astype(np.float64)
-        close = _forward_fill(data["close"][:, j])
-        gap = filled[:, j] & ~np.isnan(close)
-        for name in ("open", "high", "low"):
-            data[name][gap, j] = close[gap]
-        data["close"][:, j] = close
-        for name in ("volume", "quote_volume", "trades"):
-            data[name][gap, j] = 0.0
-        trades = df["trades"].to_numpy()
-        quality["symbols"][sym] = {
-            "bars": int(df.height),
-            "expected_bars": expected,
-            "coverage": round(df.height / expected, 6) if expected else 0.0,
-            "missing_bars": int(n_bars - df.height),
-            "zero_trade_bars": int((trades == 0).sum()),
-            "zero_trade_pct": round(float((trades == 0).mean()) * 100, 3),
-            "total_trades": int(trades.sum()),
-            "first": ms_to_iso(df["open_time"][0]),
-            "last": ms_to_iso(df["open_time"][-1]),
-        }
-
-    steps = np.diff(clock)
-    quality["bars"] = n_bars
-    quality["expected_bars"] = expected
-    quality["clock_gaps"] = int((steps != MS_PER_MINUTE).sum())
-    quality["longest_gap_minutes"] = int(steps.max() // MS_PER_MINUTE) if len(steps) else 0
-    quality["missing_symbols"] = missing
-    return Panel(symbols=present, ts=clock, data=data, filled=filled, quality=quality)
 
 
 # --------------------------------------------------------------------------- inventory

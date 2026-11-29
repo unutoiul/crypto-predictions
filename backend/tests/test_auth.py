@@ -27,7 +27,7 @@ def test_open_without_a_password(workspace, monkeypatch):
     monkeypatch.delenv("APP_PASSWORD", raising=False)
     client = TestClient(app)
     assert client.get("/api/auth/status").json() == {"required": False, "authenticated": True}
-    assert client.get("/api/research/runs").status_code == 200
+    assert client.get("/api/pipeline/analyses").status_code == 200
 
 
 def test_every_route_but_the_public_ones_needs_a_token(client):
@@ -46,12 +46,12 @@ def test_every_route_but_the_public_ones_needs_a_token(client):
 def test_token_works_in_the_header_and_on_get_links(client):
     token = sign_in(client)
     headers = {"Authorization": f"Bearer {token}"}
-    assert client.get("/api/research/runs", headers=headers).status_code == 200
-    assert client.get(f"/api/research/runs?access_token={token}").status_code == 200
+    assert client.get("/api/pipeline/analyses", headers=headers).status_code == 200
+    assert client.get(f"/api/pipeline/analyses?access_token={token}").status_code == 200
     assert client.get("/api/auth/status", headers=headers).json()["authenticated"] is True
     # A link may read, never change: the query token is ignored for other methods.
-    assert client.delete(f"/api/research/runs/nope?access_token={token}").status_code == 401
-    assert client.delete("/api/research/runs/nope", headers=headers).status_code != 401
+    assert client.delete(f"/api/pipeline/analyses/nope?access_token={token}").status_code == 401
+    assert client.delete("/api/pipeline/analyses/nope", headers=headers).status_code != 401
 
 
 def test_wrong_forged_expired_and_rotated_tokens_are_refused(client, monkeypatch):
@@ -67,10 +67,10 @@ def test_wrong_forged_expired_and_rotated_tokens_are_refused(client, monkeypatch
 
 def test_preflight_passes_and_refusals_carry_cors_headers(client):
     origin = {"Origin": "https://example.vercel.app"}
-    preflight = client.options("/api/research/runs", headers={
+    preflight = client.options("/api/pipeline/analyses", headers={
         **origin, "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization"})
     assert preflight.status_code == 200
-    refused = client.get("/api/research/runs", headers=origin)
+    refused = client.get("/api/pipeline/analyses", headers=origin)
     assert refused.status_code == 401 and "access-control-allow-origin" in refused.headers
 
 

@@ -1,6 +1,6 @@
 """Trade-desk routes for the Live Dashboard: market backdrop, event risk and direction forecasts.
 
-Training is a background job like the other long operations; poll ``/api/research/jobs/{id}``.
+Training is a background job like the other long operations; poll ``/api/jobs/{id}``.
 The read-outs are cached for a short while: hourly bars change once an hour, macro series
 once a day.
 """
@@ -18,7 +18,7 @@ from crypto_compare.config import load_config
 from crypto_compare.desk import backdrop, bars, events, feeds, forecast, universe
 from crypto_compare.jobs import JobHandle
 from crypto_compare.utils import base_asset, to_jsonable
-from routes.research_routes import jobs
+from routes.jobs_routes import jobs
 
 router = APIRouter()
 logger = logging.getLogger(__name__)

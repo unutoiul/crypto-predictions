@@ -25,18 +25,6 @@ export function compact(value) {
   return `${(value / scale).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}${unit}`;
 }
 
-/** A model threshold on one-minute returns. */
-export function thr(value) {
-  if (!finite(value)) return '–';
-  return `${value >= 0 ? '+' : ''}${value.toFixed(4)}`;
-}
-
-export function pValue(value) {
-  if (!finite(value)) return '–';
-  if (value === 0) return '< 1e-300';
-  return value < 0.001 ? value.toExponential(1) : value.toFixed(3);
-}
-
 /** Dollar price with more decimals for cheaper coins. */
 export function price(value) {
   if (!finite(value)) return '–';

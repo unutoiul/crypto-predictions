@@ -1,7 +1,7 @@
 """Pipeline routes: study -> training -> strategy -> live signals, each step reading the one before.
 
 The three long steps are background jobs like the other long operations; poll
-``/api/research/jobs/{id}``. They share the heavy queue, so they run one at a time.
+``/api/jobs/{id}``. They share the heavy queue, so they run one at a time.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from crypto_compare.pipeline.bars import TIMEFRAMES, Bars
 from crypto_compare.pipeline.events import HORIZONS, REF_HORIZON, feature_labels, pattern_labels
 from crypto_compare.pipeline.stats import rules
 from crypto_compare.utils import MS_PER_MINUTE, base_asset, parse_date, to_jsonable
-from routes.research_routes import jobs
+from routes.jobs_routes import jobs
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -41,6 +41,7 @@ class StudyRequest(BaseModel):
     end: str = Field(..., description="Last day, YYYY-MM-DD (UTC)")
     timeframes: list[str] | None = None
     threshold: float | None = Field(None, description="Impact threshold in typical Bitcoin bar moves")
+    delay_minutes: int | None = Field(None, ge=0, le=4, description="Entry this many minutes after the bar closes")
 
 
 class TrainingRequest(BaseModel):

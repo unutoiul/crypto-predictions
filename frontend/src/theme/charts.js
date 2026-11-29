@@ -17,15 +17,6 @@ export const CHART_COLORS = {
   negative: chart.negative,
 };
 
-/** Fixed colour per coin, following the configured universe order (never the ranking). */
-export function coinColors(order) {
-  const assigned = {};
-  (order || []).forEach((symbol, i) => {
-    assigned[symbol] = i < chart.series.length ? chart.series[i] : chart.context;
-  });
-  return assigned;
-}
-
 const labelStyle = { color: text.secondary, fontSize: '11px' };
 const valueStyle = { color: text.primary, fontSize: '12px' };
 const axisDefaults = {
@@ -126,60 +117,6 @@ export function lineOptions({ ts, series, unit = '%', height = 300, decimals = 1
       },
     },
     series: shown.map((s) => ({ name: s.name, color: s.color, data: ts.map((t, i) => [t, y(s.values[i])]) })),
-  };
-}
-
-/** Horizontal bars from a zero baseline. rows: [{ label, value (fraction), color? }]. */
-export function barOptions({ rows }) {
-  const clean = rows.filter((r) => finite(r.value));
-  return {
-    chart: { type: 'bar', height: clean.length * 30 + 56, spacingRight: 36 },
-    xAxis: {
-      categories: clean.map((r) => r.label),
-      tickLength: 0,
-      labels: { style: valueStyle },
-    },
-    yAxis: {
-      title: { text: undefined },
-      labels: { format: '{value}%' },
-      plotLines: [{ value: 0, color: line.axis, width: 1, zIndex: 3 }],
-      maxPadding: 0.12,
-      minPadding: 0.12,
-      tickPixelInterval: 90,
-    },
-    legend: { enabled: false },
-    tooltip: {
-      headerFormat: '<span style="font-size:11px">{point.key}</span><br/>',
-      pointFormatter() {
-        return `<b>${signedPercent(this.y)}</b>`;
-      },
-    },
-    plotOptions: {
-      bar: {
-        pointWidth: 16,
-        borderWidth: 0,
-        borderRadius: 4,
-        animation: false,
-        states: { hover: { brightness: 0.12 } },
-        dataLabels: {
-          ...outsideLabels,
-          enabled: true,
-          formatter() {
-            return signedPercent(this.y);
-          },
-          style: { ...valueStyle, fontWeight: 'normal', textOutline: 'none' },
-        },
-      },
-    },
-    series: [
-      {
-        name: 'Return',
-        data: clean.map((r) => ({
-          y: r.value * 100,
-          color: r.color || (r.value >= 0 ? CHART_COLORS.accent : CHART_COLORS.negative),
-        })),
-      },
-    ],
   };
 }
 
@@ -383,20 +320,3 @@ export function impactOptions({ points, threshold, height = 104 }) {
   };
 }
 
-/** Columns of correlation coefficients on a fixed -1 .. 1 scale. */
-export function correlationOptions({ categories, values }) {
-  return {
-    chart: { type: 'column', height: 260 },
-    title: { text: 'Correlation vs Base' },
-    xAxis: { categories },
-    yAxis: { title: { text: 'Correlation' }, min: -1, max: 1 },
-    legend: { enabled: false },
-    tooltip: {
-      formatter() {
-        if (this.point.y === null) return '<b>N/A</b>';
-        return `<b>${this.point.y.toFixed(2)}</b>`;
-      },
-    },
-    series: [{ name: 'Correlation', data: values, color: CHART_COLORS.accent }],
-  };
-}

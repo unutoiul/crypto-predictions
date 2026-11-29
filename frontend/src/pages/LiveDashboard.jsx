@@ -45,7 +45,7 @@ function Signals({ connected, onNavigate, onContext }) {
   );
   const watched = available.filter((tf) => !off.includes(tf));
   const { live, error, loading, refresh } = useLiveSignals(connected && watched.length ? selected.strategy : '', watched);
-  const chain = lineage(lists, 'strategy', selected.strategy);
+  const chain = lineage(lists, 'strategy', selected.strategy, { training: selected.training, analysis: selected.analysis });
 
   const signals = live ? live.signals.filter((signal) => showAll || signal.passes) : [];
   const active = signals.filter(running);

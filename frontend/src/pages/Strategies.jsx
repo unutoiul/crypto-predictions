@@ -169,7 +169,7 @@ function Strategies({ onAddLog, onNavigate }) {
     ? (trainingChoice || selected.training) : (trainings[0]?.id || '');
   const { document: training } = usePipelineDocument('training', trainingId);
   const { document: strategy, loading, error: loadError } = usePipelineDocument('strategy', selected.strategy);
-  const chain = lineage(lists, 'strategy', selected.strategy);
+  const chain = lineage(lists, 'strategy', selected.strategy, { training: trainingId });
 
   const picks = training ? (chosen[training.id] ?? defaultPicks(training)) : [];
   const labels = useMemo(() => {

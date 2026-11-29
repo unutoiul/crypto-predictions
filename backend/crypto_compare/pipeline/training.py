@@ -51,9 +51,9 @@ def fold_windows(start_ms: int, end_ms: int, *, min_train_days: int, test_days: 
     return out
 
 
-def outcome_wait_ms(timeframe: str) -> int:
-    """How long after an event its outcome is known."""
-    return REF_HORIZON * TIMEFRAMES[timeframe] * MS_PER_MINUTE
+def outcome_wait_ms(timeframe: str, delay: int = 0) -> int:
+    """How long after an event its outcome is known: the entry delay, then the bars the trade is held."""
+    return (int(delay) + REF_HORIZON * TIMEFRAMES[timeframe]) * MS_PER_MINUTE
 
 
 def _model(settings: dict[str, Any]) -> BinaryModel:
@@ -70,7 +70,7 @@ def walk_forward(events: Events, windows: list[tuple[int, int]], settings: dict[
     trained for, keep NaN.
     """
     known = np.isfinite(events.follow)
-    wait = outcome_wait_ms(events.timeframe)
+    wait = outcome_wait_ms(events.timeframe, settings.get("delay_minutes", 0))
     p = np.full(events.n, np.nan)
     fold = np.full(events.n, -1, dtype=np.int64)
     for k, (lo, hi) in enumerate(windows):
@@ -119,7 +119,7 @@ def calibrated(p_up: np.ndarray | float, calibration: dict[str, list[float]]) ->
 
 
 def pattern_table(events: Events, p_up: np.ndarray, fold: np.ndarray, windows: list[tuple[int, int]], *,
-                  cost: float, days: float) -> list[dict[str, Any]]:
+                  cost: float, days: float, delay: int = 0) -> list[dict[str, Any]]:
     """Every named pattern: what followed it, and what trading it returned on months not seen.
 
     In each test month a pattern is traded in the direction that paid on its earlier cases:
@@ -129,7 +129,7 @@ def pattern_table(events: Events, p_up: np.ndarray, fold: np.ndarray, windows: l
     ref = HORIZONS.index(REF_HORIZON)
     gross_all = np.expm1(events.fwd)                    # the coin's price move at every horizon
     gross = gross_all[:, ref]
-    wait = outcome_wait_ms(events.timeframe)
+    wait = outcome_wait_ms(events.timeframe, delay)
     table = []
     for i, key in enumerate(PATTERN_KEYS):
         pick = events.patterns[:, i]
@@ -193,7 +193,8 @@ def train_timeframe(events: Events, windows: list[tuple[int, int]], settings: di
         folds.append({"index": k, "start_ms": int(lo), "end_ms": int(hi), "rows": int(mine.sum()),
                       "auc": classification_scores(events.follow[mine].astype(np.int32), p[mine])["auc"]})
     days = max(1.0, events.usable_bars * step / 1440.0)
-    patterns = pattern_table(events, p_up, fold, windows, cost=cost, days=days)
+    patterns = pattern_table(events, p_up, fold, windows, cost=cost, days=days,
+                             delay=int(settings.get("delay_minutes", 0)))
 
     known = np.isfinite(events.follow)
     model = _model(settings).fit(events.features[known], events.follow[known])
@@ -284,7 +285,8 @@ def run(analysis_id: str, raw_settings: dict[str, Any], defaults: dict[str, Any]
     document["summary"] = {
         "leader": settings["leader"], "coins": settings["coins"], "start": settings["start"],
         "end": ms_to_iso(market.end_ms - MS_PER_MINUTE)[:10], "timeframes": list(timeframes),
-        "threshold": settings["threshold"], "cost_bps": float(settings["cost_bps"]),
+        "threshold": settings["threshold"], "delay_minutes": settings["delay_minutes"],
+        "cost_bps": float(settings["cost_bps"]),
         "cases": sum(v["events"] for v in timeframes.values()),
         "patterns": len(ranking), "edges": sum(r["edge"] for r in ranking),
         "auc": {tf: v["auc"] for tf, v in timeframes.items()},

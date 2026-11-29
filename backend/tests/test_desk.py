@@ -419,7 +419,7 @@ def client(workspace, tmp_path, klines, monkeypatch):
 def _wait(client, job_id, time, timeout=180):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        job = client.get(f"/api/research/jobs/{job_id}").json()
+        job = client.get(f"/api/jobs/{job_id}").json()
         if job["status"] in ("completed", "failed"):
             return job
         time.sleep(0.2)

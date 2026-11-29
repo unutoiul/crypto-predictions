@@ -89,7 +89,7 @@ function PipelineData({ onAddLog }) {
   const symbols = useMemo(() => (leader ? [leader, ...chosen] : chosen), [leader, chosen]);
   const missingListings = symbols.filter((symbol) => !(symbol in listings));
 
-  // every coin but the leader, by today's liquidity: ETH leads the paper's screen, here it is a coin to study
+  // every coin but the leader, by today's liquidity: ETH is a coin to study like any other
   const market = useMarketUniverse();
   const ranked = useMemo(() => rankedCoins(market.universe, leader), [market.universe, leader]);
   const liquidity = useMemo(() => new Map(ranked.map((coin) => [coin.symbol, coin])), [ranked]);
@@ -177,7 +177,7 @@ function PipelineData({ onAddLog }) {
       {market.universe && (
         // while refreshing, the previous numbers stay in place
         <Box sx={{ mb: 3, opacity: market.loading ? 0.5 : 1, transition: 'opacity 0.2s' }}>
-          <MarketTable liquidityOnly rows={ranked} tiers={tiers} selected={chosen} onSelect={pick} maxHeight={440} />
+          <MarketTable rows={ranked} tiers={tiers} selected={chosen} onSelect={pick} maxHeight={440} />
         </Box>
       )}
 
@@ -231,8 +231,8 @@ function PipelineData({ onAddLog }) {
         </Button>
       </Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Every coin that has one-minute bars stored, including those the paper study downloaded. The Analysis tab
-        can study any of them. Tick coins to delete their bars.
+        Every coin that has one-minute bars stored. The Analysis tab can study any of them. Tick coins to delete
+        their bars.
       </Typography>
       {confirming && doomed.length > 0 && (
         <Alert severity="warning" sx={{ mb: 1.5 }}

@@ -317,8 +317,12 @@ def trade_stats(net: np.ndarray, flags: np.ndarray, minutes: np.ndarray, time_ms
 
 
 def build_item(cases: dict[str, np.ndarray], minutes: Minutes, symbols: list[str], timeframe: str, key: str,
-               windows: list[tuple[int, int]], grid: dict[str, Any], cost: float) -> dict[str, Any]:
-    """Search, walk-forward test and final plan for one pattern on one timeframe."""
+               windows: list[tuple[int, int]], grid: dict[str, Any], cost: float, delay: int = 0) -> dict[str, Any]:
+    """Search, walk-forward test and final plan for one pattern on one timeframe.
+
+    ``delay`` is the entry delay of the cases in minutes: a trade ends that long after the
+    impact bar closed, plus its holding time.
+    """
     step = TIMEFRAMES[timeframe]
     labels = pattern_labels()[key]
     pick = (cases["patterns"][:, PATTERN_KEYS.index(key)] & (cases["fold"] >= 0) & np.isfinite(cases["p_up"])
@@ -341,7 +345,7 @@ def build_item(cases: dict[str, np.ndarray], minutes: Minutes, symbols: list[str
     plans = plans_of(grid)
     # a trade that is still open when its month ends would tell the next month's search about that month
     month_end = np.array([w[1] for w in windows], dtype=np.int64)[fold]
-    settled = time_ms + int(hold_minutes[-1]) * MS_PER_MINUTE <= month_end
+    settled = time_ms + (int(delay) + int(hold_minutes[-1])) * MS_PER_MINUTE <= month_end
     group = np.where(settled, position, -1).astype(np.int64)
 
     paths, stats = {}, {}
@@ -450,7 +454,8 @@ def run(training_id: str, raw: dict[str, Any], defaults: dict[str, Any], *, base
         progress(0.08 + 0.9 * i / len(chosen), "building", f"{tf}: {pattern_labels()[key]['label']}")
         if tf not in cases_by_tf:
             cases_by_tf[tf] = load_cases(training_id, tf, base)
-        item = build_item(cases_by_tf[tf], market.minutes, symbols, tf, key, windows, grid, cost)
+        item = build_item(cases_by_tf[tf], market.minutes, symbols, tf, key, windows, grid, cost,
+                          delay=int(settings.get("delay_minutes", 0)))
         items.append(item)
         if item["status"] != "ok":
             log(f"{tf} {item['label']}: {item['note']}")
@@ -488,6 +493,7 @@ def run(training_id: str, raw: dict[str, Any], defaults: dict[str, Any], *, base
     best = ranked[0] if ranked else None
     document["summary"] = {
         "coins": settings["coins"], "timeframes": timeframes, "cost_bps": cost_bps,
+        "threshold": settings["threshold"], "delay_minutes": settings["delay_minutes"],
         "patterns": len(items), "built": len(usable), "edges": sum(item["edge"] for item in usable),
         "trades": sum(item["oos"]["n"] for item in usable),
         "best": None if best is None else {

@@ -1,8 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import api from '../services/api';
+import { JOB_KIND } from '../utils/pipeline';
+import { useActivityLog } from './useActivityLog';
+import { findActiveJob, useJob } from './useJob';
 
 const PipelineContext = createContext(null);
 const STORE_KEY = 'cc.pipeline';
+const KINDS = ['analysis', 'training', 'strategy'];            // in the order the steps are made
+const PARENT_KEY = { training: 'analysis_id', strategy: 'training_id' };
+const NAMES = { analysis: 'Study', training: 'Training', strategy: 'Strategy' };
 const EMPTY = { analysis: '', training: '', strategy: '' };
 
 function remembered() {
@@ -14,18 +20,59 @@ function remembered() {
 }
 
 /**
- * The saved studies, trainings and strategies, and the one of each that is being looked at.
- * The four step tabs share it, so what is picked in one step is what the next step starts from.
- * The choice survives a reload of the page.
+ * The study, training and strategy in view always belong together. Opening one of them moves the
+ * others with it: the steps before it become the ones it was made from; the steps after it stay
+ * when they were made from it, else become the newest one that was, else nothing.
+ */
+export function chainFor(lists, current, kind, id) {
+  const find = (name, itemId) => (lists[name] || []).find((item) => item.id === itemId) || null;
+  const next = { ...current, [kind]: id || '' };
+  const at = KINDS.indexOf(kind);
+  for (let i = at; i > 0; i -= 1) {
+    const item = find(KINDS[i], next[KINDS[i]]);
+    if (!item) break;
+    next[KINDS[i - 1]] = item[PARENT_KEY[KINDS[i]]] || '';
+  }
+  for (let i = at + 1; i < KINDS.length; i += 1) {
+    const name = KINDS[i];
+    const parent = next[KINDS[i - 1]];
+    const open = find(name, next[name]);
+    if (!open || open[PARENT_KEY[name]] !== parent) {
+      const newest = parent ? (lists[name] || []).find((item) => item[PARENT_KEY[name]] === parent) : null;
+      next[name] = newest ? newest.id : '';
+    }
+  }
+  return next;
+}
+
+/** What to open once the lists are known: the remembered chain if it still exists, else the latest finished work. */
+function settle(lists, selected) {
+  const anchor = KINDS.find((kind) => lists[kind].some((item) => item.id === selected[kind]));
+  if (anchor) return chainFor(lists, selected, anchor, selected[anchor]);
+  const latest = [...KINDS].reverse().find((kind) => lists[kind].length);
+  return latest ? chainFor(lists, EMPTY, latest, lists[latest][0].id) : EMPTY;
+}
+
+const sameChain = (a, b) => KINDS.every((kind) => a[kind] === b[kind]);
+
+/**
+ * Everything the step tabs share: the saved studies, trainings and strategies, the chain of them
+ * that is in view, and the background job of each step. It lives above the tabs, so a study that
+ * finishes while another tab is open still appears in its list and becomes the one in view, and
+ * what is opened in one step is what every other step shows. The choice survives a reload.
  */
 export function PipelineProvider({ children }) {
+  const { addLog } = useActivityLog();
   const [options, setOptions] = useState(null);
   const [lists, setLists] = useState({ analysis: null, training: null, strategy: null });   // null: not read yet
   const [selected, setSelected] = useState(() => ({ ...EMPTY, ...(remembered().selected || {}) }));
   const [chosen, setChosen] = useState(() => remembered().chosen || {});    // training id -> pattern ids for the backtest
   const [error, setError] = useState('');
-  const started = useRef({});
+  const [jobIds, setJobIds] = useState({ analysis: null, training: null, strategy: null });
+  const [jobErrors, setJobErrors] = useState({});
+  const known = useRef(lists);            // the lists as last read: a selection is checked against them at once
   const documents = useRef(new Map());
+  const ready = KINDS.every((kind) => lists[kind]);
 
   useEffect(() => {
     try {
@@ -39,37 +86,43 @@ export function PipelineProvider({ children }) {
   const reload = useCallback(async (kind, selectId) => {
     try {
       const items = await api.pipelineList(kind);
-      setLists((current) => ({ ...current, [kind]: items }));
-      setSelected((current) => {
-        const known = items.some((item) => item.id === current[kind]);
-        const next = selectId || (known ? current[kind] : (items[0]?.id || ''));
-        return next === current[kind] ? current : { ...current, [kind]: next };
-      });
+      known.current = { ...known.current, [kind]: items };
+      setLists(known.current);
+      if (selectId) setSelected((current) => chainFor(known.current, current, kind, selectId));
       setError('');
     } catch (e) {
-      setLists((current) => ({ ...current, [kind]: current[kind] || [] }));
+      known.current = { ...known.current, [kind]: known.current[kind] || [] };
+      setLists(known.current);
       setError(e.message);
     }
   }, []);
 
-  /** Lists and options are fetched the first time a tab needs them, not when the app starts. */
-  const ensure = useCallback((kinds) => {
-    if (!started.current.options) {
-      started.current.options = true;
-      api.pipelineOptions().then(setOptions).catch((e) => {
-        started.current.options = false;
-        setError(e.message);
-      });
-    }
-    kinds.forEach((kind) => {
-      if (!started.current[kind]) {
-        started.current[kind] = true;
-        reload(kind);
-      }
-    });
-  }, [reload]);
+  const refreshOptions = useCallback(
+    () => api.pipelineOptions().then(setOptions).catch((e) => setError(e.message)), []
+  );
 
-  const select = useCallback((kind, id) => setSelected((current) => ({ ...current, [kind]: id })), []);
+  useEffect(() => {
+    refreshOptions();
+    KINDS.forEach((kind) => {
+      reload(kind);
+      // a job that was started before the page was (re)loaded is picked up again
+      findActiveJob(JOB_KIND[kind]).then((id) => id && setJobIds((current) => (current[kind] ? current : { ...current, [kind]: id })));
+    });
+  }, [reload, refreshOptions]);
+
+  // once every list is known, and whenever one changes (a delete, a new document): keep one whole chain in view
+  useEffect(() => {
+    if (!ready) return;
+    setSelected((current) => {
+      const next = settle(lists, current);
+      return sameChain(next, current) ? current : next;
+    });
+  }, [lists, ready]);
+
+  const select = useCallback((kind, id) => setSelected((current) => {
+    const next = KINDS.every((name) => known.current[name]) ? chainFor(known.current, current, kind, id) : { ...current, [kind]: id };
+    return sameChain(next, current) ? current : next;
+  }), []);
 
   const remove = useCallback(async (kind, id) => {
     await api.pipelineDelete(kind, id);
@@ -85,24 +138,67 @@ export function PipelineProvider({ children }) {
 
   const choose = useCallback((trainingId, ids) => setChosen((current) => ({ ...current, [trainingId]: ids })), []);
 
-  const value = useMemo(() => ({
-    options, lists, selected, chosen, error, reload, ensure, select, remove, fetchDocument, choose,
-    refreshOptions: () => api.pipelineOptions().then(setOptions).catch((e) => setError(e.message)),
-    clearError: () => setError(''),
-  }), [options, lists, selected, chosen, error, reload, ensure, select, remove, fetchDocument, choose]);
+  // ---- the background job of each step
+  const finished = (kind) => (job) => {
+    if (job.status === 'completed' && job.result) {
+      addLog(`${NAMES[kind]} ${job.result.id} finished`, 'success');
+      reload(kind, job.result.id);
+    } else if (job.status === 'failed') {
+      addLog(`${NAMES[kind]} failed: ${job.error}`, 'error');
+    }
+  };
+  const analysisJob = useJob(jobIds.analysis, finished('analysis'));
+  const trainingJob = useJob(jobIds.training, finished('training'));
+  const strategyJob = useJob(jobIds.strategy, finished('strategy'));
+
+  const startJob = useCallback(async (kind, body) => {
+    setJobErrors((current) => ({ ...current, [kind]: '' }));
+    try {
+      const started = await api.pipelineStart(kind, body);
+      setJobIds((current) => ({ ...current, [kind]: started.id }));
+      addLog(`Started: ${started.title}`);
+      return started;
+    } catch (e) {
+      setJobErrors((current) => ({ ...current, [kind]: e.message }));
+      return null;
+    }
+  }, [addLog]);
+  const clearJobError = useCallback((kind) => setJobErrors((current) => ({ ...current, [kind]: '' })), []);
+
+  const value = useMemo(() => {
+    const entry = (kind) => (lists[kind] || []).find((item) => item.id === selected[kind]) || null;
+    return {
+      options, lists, ready, selected, chosen, error, reload, select, remove, fetchDocument, choose, refreshOptions,
+      // the list entries of the chain in view (null where a step has nothing yet)
+      chain: { analysis: entry('analysis'), training: entry('training'), strategy: entry('strategy') },
+      jobs: { analysis: analysisJob, training: trainingJob, strategy: strategyJob }, jobErrors, startJob, clearJobError,
+      clearError: () => setError(''),
+    };
+  }, [options, lists, ready, selected, chosen, error, reload, select, remove, fetchDocument, choose, refreshOptions,
+    analysisJob, trainingJob, strategyJob, jobErrors, startJob, clearJobError]);
 
   return <PipelineContext.Provider value={value}>{children}</PipelineContext.Provider>;
 }
 
-/** The pipeline state; `kinds` are the lists this view needs ('analysis', 'training', 'strategy'). */
-export function usePipeline(...kinds) {
-  const context = useContext(PipelineContext);
-  const { ensure } = context;
-  const wanted = kinds.join(',');
-  useEffect(() => {
-    ensure(wanted ? wanted.split(',') : []);
-  }, [ensure, wanted]);
-  return context;
+/** The pipeline state shared by the step tabs. */
+export function usePipeline() {
+  return useContext(PipelineContext);
+}
+
+/**
+ * The background job of one step ('analysis', 'training', 'strategy'). It keeps running, and is
+ * followed, while other tabs are open: { job, busy, start(body), error, clearError }.
+ */
+export function useStepJob(kind) {
+  const { jobs, jobErrors, startJob, clearJobError } = useContext(PipelineContext);
+  const job = jobs[kind];
+  return {
+    job,
+    busy: Boolean(job) && (job.status === 'queued' || job.status === 'running'),
+    start: (body) => startJob(kind, body),
+    error: jobErrors[kind] || '',
+    clearError: () => clearJobError(kind),
+  };
 }
 
 /** One saved document: { document, loading, error }. */

@@ -1,4 +1,4 @@
-"""Data layer: parsing, timestamp units, storage, alignment, downloads (network mocked)."""
+"""Data layer: parsing, timestamp units, storage, downloads (network mocked)."""
 from __future__ import annotations
 
 import io
@@ -9,7 +9,7 @@ import polars as pl
 import pytest
 
 from crypto_compare import data_loader as dl
-from crypto_compare.utils import MS_PER_MINUTE, date_to_ms, sha256_bytes
+from crypto_compare.utils import date_to_ms, sha256_bytes
 
 from conftest import END, START, SYMBOLS
 
@@ -58,16 +58,6 @@ def test_parse_empty_csv():
     assert dl.parse_kline_csv(b"").height == 0
 
 
-def test_returns_match_manual_calculation(store):
-    from crypto_compare.preprocessing import log_returns
-
-    df = dl.load_klines("BTC", START, START, store=store)
-    close = df["close"].to_numpy()
-    r = log_returns(close)
-    assert np.isnan(r[0])
-    assert r[5] == pytest.approx(np.log(close[5] / close[4]))
-
-
 def test_load_klines_is_inclusive_of_the_end_date(store):
     one_day = dl.load_klines("BTC", START, START, store=store)
     assert one_day.height == 1440
@@ -75,39 +65,6 @@ def test_load_klines_is_inclusive_of_the_end_date(store):
     assert two_days.height == 2880
     assert two_days["open_time"][0] == date_to_ms(START)
     assert dl.load_klines("NOPE", START, END, store=store).height == 0
-
-
-def test_panel_alignment_and_quality(panel):
-    assert panel.symbols == SYMBOLS
-    assert panel.n_bars == 6 * 1440
-    assert panel.quality["clock_gaps"] == 0
-    assert not panel.filled.any()
-    assert panel.quality["symbols"]["LAGB"]["zero_trade_bars"] > 500
-    assert panel.quality["symbols"]["BTC"]["coverage"] == 1.0
-
-
-def test_missing_bar_is_forward_filled_with_zero_volume(tmp_path, frames):
-    """A minute one symbol did not print keeps the previous close and carries no volume."""
-    btc = frames["BTC"].head(10)
-    alt = frames["LAGA"].head(10).filter(pl.col("open_time") != frames["LAGA"]["open_time"][4])
-    root = tmp_path / "s"
-    dl._write_month(root / "BTCUSDT", "BTCUSDT", "2024-01", [btc])
-    dl._write_month(root / "LAGAUSDT", "LAGAUSDT", "2024-01", [alt])
-    panel = dl.load_panel(["BTC", "LAGA"], START, START, store=root)
-    assert panel.n_bars == 10
-    assert panel.filled[:, 1].tolist() == [False] * 4 + [True] + [False] * 5
-    close = panel.get("close", "LAGA")
-    assert close[4] == close[3]
-    assert panel.get("open", "LAGA")[4] == close[3]
-    assert panel.get("trades", "LAGA")[4] == 0 and panel.get("quote_volume", "LAGA")[4] == 0
-    assert panel.quality["symbols"]["LAGA"]["missing_bars"] == 1
-
-
-def test_missing_symbol_is_reported(store):
-    with pytest.raises(dl.DataError, match="NOPE"):
-        dl.load_panel(["BTC", "NOPE"], START, END, store=store)
-    panel = dl.load_panel(["BTC", "NOPE"], START, END, store=store, require=False)
-    assert panel.symbols == ["BTC"] and panel.quality["missing_symbols"] == ["NOPE"]
 
 
 def test_inventory_and_coverage(store):
@@ -221,23 +178,3 @@ def test_fetch_archive_verifies_the_published_checksum(monkeypatch):
 
     monkeypatch.setattr(dl, "_http_get", lambda url, **k: None)
     assert dl.fetch_archive("XUSDT", "monthly", "2024-03") is None
-
-
-def test_import_csv_from_the_download_tab(tmp_path):
-    csv_path = tmp_path / "BTC-USDT_1m_2026-02-11_to_2026-02-12.csv"
-    start = date_to_ms("2026-02-11")
-    rows = ["timestamp,datetime,open,high,low,close,volume,quote_volume,trades"]
-    for i in range(1500):
-        rows.append(f"{start + i * MS_PER_MINUTE},x,1,2,0.5,1.5,10,15,7")
-    csv_path.write_text("\n".join(rows), encoding="utf-8")
-    out = dl.import_csv(csv_path, store=tmp_path / "store")
-    assert out["pair"] == "BTCUSDT" and out["rows"] == 1500
-    df = dl.load_klines("BTC", "2026-02-11", "2026-02-12", store=tmp_path / "store")
-    assert df.height == 1500 and df["close"][0] == 1.5
-    manifest = dl._read_manifest(tmp_path / "store" / "BTCUSDT", "BTCUSDT")
-    assert manifest["files"]["2026-02"]["days"] == ["2026-02-11"]  # only the complete day counts as covered
-
-    bad = tmp_path / "BTC-USDT_5m_2026-02-11_to_2026-02-12.csv"
-    bad.write_text(rows[0], encoding="utf-8")
-    with pytest.raises(dl.DataError):
-        dl.import_csv(bad, store=tmp_path / "store")

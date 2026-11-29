@@ -10,22 +10,19 @@ import DataDownload from './pages/DataDownload';
 import Study from './pages/Study';
 import Patterns from './pages/Patterns';
 import Strategies from './pages/Strategies';
-import PaperStudy from './pages/PaperStudy';
 import ActivityLogPanel from './components/common/ActivityLogPanel';
 import WorkflowTabs, { tabId } from './components/common/WorkflowTabs';
 import { ActivityLogProvider, useActivityLog } from './hooks/useActivityLog';
 import { PipelineProvider } from './hooks/usePipeline';
-import { RunsProvider } from './hooks/useRuns';
 import api from './services/api';
 
-// The four steps after the download read each other's results; the paper study stands apart from them.
+// Five steps from left to right: each reads what the step before it saved.
 const TABS = [
   { path: '/download', label: 'Data Download', shortLabel: 'Get data', Page: DataDownload },
   { path: '/analysis', label: 'Analysis', shortLabel: 'Study', Page: Study },
   { path: '/training', label: 'Training', shortLabel: 'Train', Page: Patterns },
   { path: '/backtest', label: 'Backtest', shortLabel: 'Test', Page: Strategies },
   { path: '/live', label: 'Live Dashboard', shortLabel: 'Live', Page: LiveDashboard },
-  { path: '/paper', label: 'Paper study', shortLabel: 'Paper', Page: PaperStudy, extra: true },
 ];
 const HEALTH_INTERVAL_MS = 10000;
 
@@ -68,7 +65,7 @@ function Shell() {
   const [currentTab, setCurrentTab] = useState(getTabFromPath);
   const { addLog } = useActivityLog();
   const following = TABS[TABS.indexOf(currentTab) + 1];
-  const nextTab = following && !following.extra && !currentTab.extra ? following : null;
+  const nextTab = following || null;
   const Page = currentTab.Page;
 
   useEffect(() => {
@@ -85,7 +82,7 @@ function Shell() {
     return () => window.removeEventListener('popstate', syncTab);
   }, []);
 
-  /** `target` is a tab's path, optionally with the view to open inside it: '/paper#data'. */
+  /** `target` is a tab's path, optionally with a view inside it after a '#'. */
   const openTab = (target) => {
     const [path] = target.split('#');
     if (target === currentTab.path) return;
@@ -112,9 +109,7 @@ function Shell() {
         <Container maxWidth="xl" id="workflow-panel" role="tabpanel" aria-labelledby={tabId(currentTab.path)}
           sx={{ pt: 4, pb: nextTab ? 8 : 4 }}>
           <PipelineProvider>
-            <RunsProvider>
-              <Page onAddLog={addLog} onNavigate={openTab} connected={connected} />
-            </RunsProvider>
+            <Page onAddLog={addLog} onNavigate={openTab} connected={connected} />
           </PipelineProvider>
           {nextTab && (
             <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 3 }}>
