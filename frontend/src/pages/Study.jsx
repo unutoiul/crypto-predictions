@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Alert, Chip, Typography } from '@mui/material';
 import { usePipeline, usePipelineDocument } from '../hooks/usePipeline';
 import { intFmt } from '../utils/format';
@@ -49,19 +50,24 @@ function Study({ onAddLog, onNavigate }) {
     onNavigate('/training');
   };
   const problem = step.error || error || loadError || deletion.error;
+  // what is stored can change in step 1: read it again each time this tab opens, and start the form from it
+  useEffect(() => {
+    refreshOptions();
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  const storedKey = (options?.stored || []).map((row) => `${row.symbol}:${row.first}:${row.last}`).join(',');
 
   return (
     <>
       <PageHeader title="Analysis">
         Choose coins and a period and select <strong>Run the study</strong>. It finds every large
-        Bitcoin move (an <em>impact</em>) on 5-minute to 1-hour bars and measures what each coin did in that bar and
+        Bitcoin move (an <em>impact</em>) on 1-minute to 1-hour bars and measures what each coin did in that bar and
         afterwards. The saved study is what <strong>Training</strong> starts from.
       </PageHeader>
       <Trail current="analysis" {...chain} onNavigate={onNavigate} />
 
       <SectionCard title="New study"
-        subtitle="The study uses the one-minute price history downloaded in step 1 and builds the longer bars from it. If your choice needs bars that are not stored yet, it offers to download them here.">
-        {options ? <StudyForm options={options} busy={step.busy} onRun={run} onDataChanged={refreshOptions} /> : <Loading />}
+        subtitle="Choose from the price history downloaded in step 1. The study builds the longer bars from the one-minute bars.">
+        {options ? <StudyForm key={storedKey} options={options} busy={step.busy} onRun={run} onOpenDownload={() => onNavigate('/download')} /> : <Loading />}
         {problem && (
           <Alert severity="error" sx={{ mt: 2 }} onClose={() => { step.clearError(); clearError(); deletion.clear(); }}>{problem}</Alert>
         )}

@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Autocomplete, Box, Button, Chip, CircularProgress, TableCell, TableRow, TextField, Typography } from '@mui/material';
 import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
+import RefreshIcon from '@mui/icons-material/Refresh';
 import api from '../../services/api';
 import { useJob, findActiveJob } from '../../hooks/useJob';
+import { useMarketUniverse } from '../../hooks/useMarketUniverse';
 import { usePipeline } from '../../hooks/usePipeline';
-import { intFmt } from '../../utils/format';
+import { intFmt, utcDateTime } from '../../utils/format';
+import { TIERS, rankedCoins, tierCounts } from '../../utils/market';
 import DataTable from '../common/DataTable';
 import JobProgress from '../common/JobProgress';
 import Loading from '../common/Loading';
 import SectionCard from '../common/SectionCard';
+import MarketTable from './MarketTable';
 
 const DAY_MS = 86400000;
 const MAX = 'max';
@@ -21,10 +25,14 @@ const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 const monthsBetween = (from, to) => Math.max(1, Math.round((new Date(to) - new Date(from)) / (30.44 * DAY_MS)));
 
 const TITLE = 'Download price history';
+const MAX_CHIPS = 40;             // more chosen coins than this are counted, not listed, until the field is opened
+const UNRANKED = 'Not in today’s ranking';
+const tierGroup = (coin) => (coin ? `${TIERS[coin.tier].label} liquidity: ${TIERS[coin.tier].range}` : UNRANKED);
 
 /**
  * Step 1, the only download steps 2 to 5 need: choose coins and how far back, and their one-minute
  * bars are fetched from the Binance public archive. The Analysis tab studies what is stored here.
+ * The coins are chosen from Binance's own ranking: every coin trading now, with its liquidity tier.
  */
 function PipelineData({ onAddLog }) {
   const { options, refreshOptions } = usePipeline();
@@ -59,6 +67,19 @@ function PipelineData({ onAddLog }) {
   );
   const symbols = useMemo(() => (leader ? [leader, ...chosen] : chosen), [leader, chosen]);
   const missingListings = symbols.filter((symbol) => !(symbol in listings));
+
+  // every coin but the leader, by today's liquidity: ETH leads the paper's screen, here it is a coin to study
+  const market = useMarketUniverse();
+  const ranked = useMemo(() => rankedCoins(market.universe, leader), [market.universe, leader]);
+  const liquidity = useMemo(() => new Map(ranked.map((coin) => [coin.symbol, coin])), [ranked]);
+  const tiers = useMemo(() => tierCounts(ranked), [ranked]);
+  // the field offers the whole ranking, then the coins that are stored but no longer ranked
+  const offered = useMemo(
+    () => [...ranked.map((coin) => coin.symbol), ...known.filter((symbol) => !liquidity.has(symbol))],
+    [ranked, liquidity, known]
+  );
+  const pick = (picked, checked) =>
+    setCoins(checked ? [...new Set([...chosen, ...picked])] : chosen.filter((symbol) => !picked.includes(symbol)));
 
   // "Max" needs each coin's first day on Binance; they are asked for once and kept
   useEffect(() => {
@@ -97,18 +118,45 @@ function PipelineData({ onAddLog }) {
   return (
     <SectionCard
       title={TITLE}
-      subtitle={`One-minute bars of ${leader} and the coins you want to study, from the Binance public archive (checksums verified). The 5-minute to 1-hour bars of the Analysis, Training and Backtest tabs are built from them.`}
+      subtitle={`One-minute bars of ${leader} and the coins you want to study, from the Binance public archive (checksums verified). The Analysis, Training and Backtest tabs use them as they are (1m) and build their 5-minute to 1-hour bars from them.`}
     >
-      <Autocomplete multiple freeSolo size="small" options={known} value={chosen} sx={{ mb: 2 }}
+      <Autocomplete multiple freeSolo size="small" options={offered} value={chosen} sx={{ mb: 2 }} limitTags={MAX_CHIPS}
+        groupBy={ranked.length ? (symbol) => tierGroup(liquidity.get(symbol)) : undefined}
         onChange={(event, value) => setCoins([...new Set(value.map((v) => v.trim().toUpperCase()).filter((v) => v && v !== leader))])}
         renderTags={(value, getTagProps) => value.map((coin, index) => {
           const { key, ...tag } = getTagProps({ index });
-          return <Chip key={key} size="small" label={coin} {...tag} />;
+          const tier = liquidity.get(coin)?.tier;
+          return <Chip key={key} size="small" label={tier ? `${coin} · ${TIERS[tier].label}` : coin} {...tag} />;
         })}
         renderInput={(params) => (
           <TextField {...params} label={`Coins (${leader} is always included)`}
-            helperText="Type a symbol and press Enter to add any coin traded against USDT on Binance." />
+            helperText="Tick coins in the table below, or type a symbol and press Enter. Each coin shows its liquidity tier on Binance today." />
         )} />
+
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
+        <Typography variant="subtitle2">Every coin on Binance, by liquidity</Typography>
+        <Button size="small" startIcon={<RefreshIcon />} onClick={market.reload} disabled={market.loading}
+          sx={{ ml: 'auto', textTransform: 'none' }}>
+          Refresh
+        </Button>
+      </Box>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+        {market.universe && `The ${ranked.length} coins trading against USDT, from Binance’s 24-hour figures of ${utcDateTime(market.universe.as_of_ms)}. `}
+        High, Mid and Low show one liquidity tier at a time; a tick adds the coin to the download.
+      </Typography>
+      {market.error && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          Could not load the coins from Binance: {market.error}. A coin can still be typed in the field above.
+        </Alert>
+      )}
+      {!market.universe && market.loading && <Loading />}
+      {market.universe && (
+        // while refreshing, the previous numbers stay in place
+        <Box sx={{ mb: 3, opacity: market.loading ? 0.5 : 1, transition: 'opacity 0.2s' }}>
+          <MarketTable liquidityOnly rows={ranked} tiers={tiers} selected={chosen} onSelect={pick} maxHeight={440} />
+        </Box>
+      )}
+
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 2 }}>
         <Typography variant="body2" color="text.secondary">How far back:</Typography>
         {PRESETS.map((preset) => (
@@ -154,11 +202,17 @@ function PipelineData({ onAddLog }) {
       {options.stored.length === 0 ? (
         <Typography variant="body2" color="text.secondary">Nothing is stored yet.</Typography>
       ) : (
-        <DataTable columns={[{ label: 'Coin', align: 'left' }, { label: 'From', align: 'left' }, { label: 'To', align: 'left' }, 'Months', 'One-minute bars']}
+        <DataTable columns={[{ label: 'Coin', align: 'left' }, ranked.length > 0 && { label: 'Liquidity today', align: 'left' },
+          { label: 'From', align: 'left' }, { label: 'To', align: 'left' }, 'Months', 'One-minute bars']}
           maxHeight={300}>
           {options.stored.map((row) => (
             <TableRow key={row.symbol} hover>
               <TableCell>{row.symbol}{row.symbol === leader ? ' (leader)' : ''}</TableCell>
+              {ranked.length > 0 && (
+                <TableCell>
+                  {liquidity.has(row.symbol) ? `${TIERS[liquidity.get(row.symbol).tier].label} · #${liquidity.get(row.symbol).rank}` : '–'}
+                </TableCell>
+              )}
               <TableCell>{row.first}</TableCell>
               <TableCell>{row.last}</TableCell>
               <TableCell align="right">{row.months}</TableCell>

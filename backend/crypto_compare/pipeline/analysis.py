@@ -21,11 +21,12 @@ from .events import HORIZONS, REF_HORIZON, WARMUP, Events, add_outcomes, find, t
 from .stats import clustered_t
 
 MIN_EVENT_BARS = 100     # bars after the warm-up a timeframe needs before it is studied
+ONE_MINUTE_MAX_DAYS = 366  # a year of 1-minute bars for 14 coins needs about 3 GB of memory
 MIN_CASES = 100          # cases behind a finding
 FINDING_T = 2.0          # a hint is worth a sentence from two standard errors
 CLEAR_T = 3.0            # ... and is called clear from three: about a hundred comparisons are made
 MAX_FINDINGS = 12
-TIMEFRAME_WORDS = {"5m": "5-minute", "15m": "15-minute", "30m": "30-minute", "1h": "hourly"}
+TIMEFRAME_WORDS = {"1m": "1-minute", "5m": "5-minute", "15m": "15-minute", "30m": "30-minute", "1h": "hourly"}
 
 LogFn = Callable[[str], None]
 Progress = Callable[[float, str, str], None]
@@ -44,6 +45,9 @@ def clean_settings(raw: dict[str, Any], defaults: dict[str, Any]) -> dict[str, A
     start, end = parse_date(raw["start"]), parse_date(raw["end"])
     if end <= start:
         raise ValueError("the period must end after it starts")
+    if "1m" in timeframes and (end - start).days > ONE_MINUTE_MAX_DAYS:
+        raise ValueError(f"1-minute bars keep every minute of every coin in memory: choose a period of up to "
+                         f"{ONE_MINUTE_MAX_DAYS} days with them, or leave them out for longer periods")
     threshold = float(raw.get("threshold") or defaults.get("threshold") or 2.5)
     if not 1.0 <= threshold <= 10.0:
         raise ValueError("the impact threshold must be between 1 and 10 typical moves")

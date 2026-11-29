@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Alert, Box, Button, Divider, LinearProgress, Typography } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import QueryStatsIcon from '@mui/icons-material/QueryStats';
 import api from '../../services/api';
 import { useMarketScan } from '../../hooks/useMarketScan';
+import { useMarketUniverse } from '../../hooks/useMarketUniverse';
 import { marketRows } from '../../utils/market';
 import Loading from '../common/Loading';
 import SectionCard from '../common/SectionCard';
@@ -17,31 +18,13 @@ import MarketTable from './MarketTable';
  * leaders, and the download of the selected coins' candles to CSV files on the backend.
  */
 function PairDownloader({ onAddLog, onDownloaded }) {
-  const [universe, setUniverse] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { universe, loading, error, reload: loadUniverse } = useMarketUniverse();
   const [selected, setSelected] = useState([]);
   const [skippedLeaders, setSkippedLeaders] = useState([]);
   const [progress, setProgress] = useState(null);
 
   const addLog = (message, type = 'info') => onAddLog && onAddLog(message, type);
   const scan = useMarketScan(addLog);
-
-  const loadUniverse = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      setUniverse(await api.marketUniverse());
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadUniverse();
-  }, [loadUniverse]);
 
   const leadAssets = (universe?.leaders || []).map((leader) => leader.symbol);
   const leaders = leadAssets.filter((symbol) => !skippedLeaders.includes(symbol));

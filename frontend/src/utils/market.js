@@ -44,6 +44,22 @@ export function marketRows(universe, scan, leaders) {
   });
 }
 
+/**
+ * The ranking as a single lead asset sees it. The server sets every lead asset of the paper apart
+ * (BTC and ETH); where only `leader` leads, the others are coins like any other and take their rank.
+ */
+export function rankedCoins(universe, leader) {
+  if (!universe) return [];
+  const [high, mid] = universe.tier_cuts;
+  return [...universe.leaders.filter((coin) => coin.symbol !== leader), ...universe.coins]
+    .sort((a, b) => b.trades_24h - a.trades_24h || a.symbol.localeCompare(b.symbol))
+    .map((coin, index) => ({ ...coin, rank: index + 1, tier: index < high ? 'high' : index < mid ? 'mid' : 'low' }));
+}
+
+/** How many coins each liquidity tier holds. */
+export const tierCounts = (rows) =>
+  Object.fromEntries(Object.keys(TIERS).map((tier) => [tier, rows.filter((row) => row.tier === tier).length]));
+
 export const isLate = (row) => row.reaction?.key === 'lagged';
 
 /** `tier` is all, high, mid, low, or bottom (the least traded coins). */

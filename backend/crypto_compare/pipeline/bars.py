@@ -15,7 +15,7 @@ import numpy as np
 from .. import data_loader
 from ..utils import MS_PER_MINUTE, base_asset, date_to_ms, ms_to_iso
 
-TIMEFRAMES: dict[str, int] = {"5m": 5, "15m": 15, "30m": 30, "1h": 60}
+TIMEFRAMES: dict[str, int] = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60}
 FIELDS = ("open", "high", "low", "close", "quote_volume")
 
 

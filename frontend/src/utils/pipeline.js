@@ -1,7 +1,7 @@
 /** Words and arithmetic shared by the four pipeline steps. */
 
-export const TF_MINUTES = { '5m': 5, '15m': 15, '30m': 30, '1h': 60 };
-export const TF_NAME = { '5m': '5-minute', '15m': '15-minute', '30m': '30-minute', '1h': '1-hour' };
+export const TF_MINUTES = { '1m': 1, '5m': 5, '15m': 15, '30m': 30, '1h': 60 };
+export const TF_NAME = { '1m': '1-minute', '5m': '5-minute', '15m': '15-minute', '30m': '30-minute', '1h': '1-hour' };
 
 /** Background jobs of the three long steps, as the server names them. */
 export const JOB_KIND = { analysis: 'study', training: 'patterns', strategy: 'strategy' };

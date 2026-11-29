@@ -190,6 +190,23 @@ def test_a_missing_minute_keeps_the_previous_close_and_only_whole_hours_are_used
     assert out.quality["HOLE"]["filled"] == 2
 
 
+def test_one_minute_bars_are_the_minutes_and_are_limited_to_a_year(minute_store, frames):
+    one = pbars.load_market(SYMBOLS, START, "2024-01-10", ["1m"], store=minute_store).bars["1m"]
+    j = SYMBOLS.index("FOLA")
+    assert one.minutes == 1 and one.n_bars == 10 * 1440
+    assert np.allclose(one.close[:, j], frames["FOLA"]["close"].to_numpy()[:one.n_bars])
+    found = pev.add_outcomes(pev.find(one, "BTC", 2.5), pbars.load_market(SYMBOLS, START, "2024-01-10", ["1m"],
+                                                                          store=minute_store).minutes, delay=1)
+    assert found.n > 0 and np.isnan(found.fwd[:, 0]).all()     # one bar on is the entry minute itself: nothing to measure
+    assert np.isfinite(found.fwd[:-200, 1]).all()
+    year = analysis.clean_settings({**PERIOD, "start": "2023-01-01", "end": "2023-12-31", "timeframes": ["1m"]}, SETTINGS)
+    assert year["timeframes"] == ["1m"]
+    with pytest.raises(ValueError, match="1-minute bars"):
+        analysis.clean_settings({**PERIOD, "start": "2022-01-01", "end": "2023-12-31", "timeframes": ["1m", "5m"]}, SETTINGS)
+    assert analysis.clean_settings({**PERIOD, "start": "2022-01-01", "end": "2023-12-31", "timeframes": ["5m"]},
+                                   SETTINGS)["timeframes"] == ["5m"]
+
+
 def test_missing_data_is_reported_by_name(minute_store):
     with pytest.raises(dl.DataError, match="GHOST"):
         pbars.load_market(["BTC", "GHOST"], START, END, ["5m"], store=minute_store)
@@ -779,7 +796,7 @@ def client(minute_store, tmp_path, monkeypatch):
 
 def test_pipeline_api_from_study_to_live_signals(client):
     options = client.get("/api/pipeline/options").json()
-    assert options["defaults"]["cost_bps"] == 5 and options["timeframes"] == ["5m", "15m", "30m", "1h"]
+    assert options["defaults"]["cost_bps"] == 5 and options["timeframes"] == ["1m", "5m", "15m", "30m", "1h"]
     assert {row["symbol"] for row in options["stored"]} == set(SYMBOLS) and options["stored"][0]["first"] == START
     assert set(options["patterns"]) == set(pev.PATTERN_KEYS) and options["ref_horizon"] == pev.REF_HORIZON
     cover = client.get("/api/pipeline/coverage", params={"coins": "BTC,FOLA", "start": START, "end": END}).json()

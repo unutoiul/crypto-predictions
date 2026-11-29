@@ -1,50 +1,54 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Autocomplete, Box, Button, Chip, CircularProgress, TextField, ToggleButton, ToggleButtonGroup, Typography,
+  Alert, Box, Button, Checkbox, Chip, CircularProgress, TableCell, TableRow, TextField, ToggleButton, ToggleButtonGroup,
+  Typography,
 } from '@mui/material';
-import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import api from '../../services/api';
-import { useJob, findActiveJob } from '../../hooks/useJob';
+import { intFmt } from '../../utils/format';
 import { TF_NAME } from '../../utils/pipeline';
-import JobProgress from '../common/JobProgress';
+import DataTable from '../common/DataTable';
 
 const DAY_MS = 86400000;
 const PRESETS = [{ label: '6 months', days: 182 }, { label: '1 year', days: 365 }, { label: '2 years', days: 730 }];
 const THRESHOLDS = [2, 2.5, 3, 4];
 const MEMORY_WARN_GB = 3;
+const ONE_MINUTE_MAX_DAYS = 366;   // the backend refuses longer 1-minute studies
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 const dayMs = (iso) => new Date(`${iso}T00:00:00Z`).getTime();
+const latest = (days) => [...days].sort().at(-1);
+const earliest = (days) => [...days].sort()[0];
 
 /**
- * What a new study looks at: coins, period, timeframes and how large a Bitcoin move counts as an
- * impact. It also says whether the one-minute bars for that choice are stored, and fetches them.
+ * What a new study looks at, chosen from the price history that is already downloaded: which
+ * coins, which stretch of their stored dates, which timeframes, and how large a Bitcoin move
+ * counts as an impact. Downloading happens in step 1 only.
  */
-function StudyForm({ options, busy, onRun, onDataChanged }) {
+function StudyForm({ options, busy, onRun, onOpenDownload }) {
   const { leader } = options.defaults;
   const stored = useMemo(() => Object.fromEntries(options.stored.map((row) => [row.symbol, row])), [options.stored]);
-  const known = useMemo(
-    () => [...new Set([...options.defaults.coins, ...options.stored.map((row) => row.symbol)])].filter((s) => s !== leader),
-    [options, leader]
+  const available = useMemo(
+    () => options.stored.filter((row) => row.symbol !== leader).sort((a, b) => a.symbol.localeCompare(b.symbol)),
+    [options.stored, leader]
   );
   const [coins, setCoins] = useState(() => {
-    const ready = options.defaults.coins.filter((coin) => stored[coin]);
-    return ready.length ? ready : options.defaults.coins;
+    const suggested = options.defaults.coins.filter((coin) => stored[coin]);
+    return suggested.length ? suggested : available.map((row) => row.symbol);
   });
-  const [end, setEnd] = useState(() => stored[leader]?.last || isoDay(Date.now() - DAY_MS));
+  const chosenRows = [leader, ...coins].map((symbol) => stored[symbol]).filter(Boolean);
+  const bounds = chosenRows.length
+    ? { first: stored[leader]?.first || earliest(chosenRows.map((row) => row.first)), last: earliest(chosenRows.map((row) => row.last)) }
+    : null;
+  const [end, setEnd] = useState(() => bounds?.last || '');
   const [start, setStart] = useState(() => {
-    const last = stored[leader]?.last || isoDay(Date.now() - DAY_MS);
-    const wanted = isoDay(dayMs(last) - (options.defaults.history_days - 1) * DAY_MS);
-    // when the stored bars begin a few days after the suggested start, begin where they do
-    const firsts = [leader, ...options.defaults.coins].map((symbol) => stored[symbol]?.first).filter(Boolean).sort();
-    const begins = firsts.at(-1);
-    return begins && begins > wanted && dayMs(begins) - dayMs(wanted) <= 31 * DAY_MS ? begins : wanted;
+    if (!bounds) return '';
+    const wanted = isoDay(dayMs(bounds.last) - (options.defaults.history_days - 1) * DAY_MS);
+    return wanted > bounds.first ? wanted : bounds.first;
   });
   const [timeframes, setTimeframes] = useState(options.defaults.timeframes);
   const [threshold, setThreshold] = useState(options.defaults.threshold);
   const [cover, setCover] = useState(null);
-  const [error, setError] = useState('');
-  const [downloadId, setDownloadId] = useState(null);
 
   const symbols = useMemo(() => [leader, ...coins], [leader, coins]);
   const validDates = Boolean(start && end && start < end);
@@ -66,77 +70,100 @@ function StudyForm({ options, busy, onRun, onDataChanged }) {
     return () => clearTimeout(timer);
   }, [check]);
 
-  useEffect(() => {
-    findActiveJob('download').then((id) => id && setDownloadId(id));
-  }, []);
+  if (!stored[leader] || available.length === 0) {
+    return (
+      <Alert severity="info" action={onOpenDownload && (
+        <Button color="inherit" size="small" endIcon={<ArrowForwardIcon />} onClick={onOpenDownload}>Data Download</Button>
+      )}>
+        No price history is downloaded yet{stored[leader] ? ` besides ${leader}` : ''}. Download {leader} and the coins you
+        want to study in step 1, Data Download; they appear here to choose from.
+      </Alert>
+    );
+  }
 
-  const download = useJob(downloadId, () => {
-    check();
-    if (onDataChanged) onDataChanged();
-  });
-  const downloading = Boolean(download) && (download.status === 'queued' || download.status === 'running');
-
-  const fetchData = async () => {
-    setError('');
-    try {
-      const started = await api.startDownload({ symbols, start, end });
-      setDownloadId(started.id);
-    } catch (e) {
-      setError(e.message);
-    }
-  };
-
-  const allStored = () => {
-    const rows = symbols.map((symbol) => stored[symbol]).filter(Boolean);
-    if (!rows.length) return;
-    setStart(rows.map((row) => row.first).sort().at(-1));
-    setEnd(rows.map((row) => row.last).sort()[0]);
+  const toggle = (symbol) => setCoins((current) => (current.includes(symbol)
+    ? current.filter((s) => s !== symbol) : [...current, symbol].sort()));
+  const allChosen = coins.length === available.length;
+  const useEverything = () => {
+    if (!bounds) return;
+    setStart(bounds.first);
+    setEnd(bounds.last);
   };
 
   const months = validDates ? Math.max(1, Math.round((dayMs(end) - dayMs(start)) / (30.4 * DAY_MS))) : 0;
   // what a study keeps in memory: the minute path plus the inputs of the busiest timeframe, per coin and minute
-  const bytesPerMinute = timeframes.includes('5m') ? 70 : timeframes.includes('15m') ? 30 : 20;
+  // measured: six months of 1-minute bars for 14 coins peaked at 1.4 GB
+  const bytesPerMinute = timeframes.includes('1m') ? 370 : timeframes.includes('5m') ? 70 : timeframes.includes('15m') ? 30 : 20;
+  const oneMinuteTooLong = validDates && timeframes.includes('1m') && (dayMs(end) - dayMs(start)) / DAY_MS > ONE_MINUTE_MAX_DAYS;
   const memoryGb = validDates ? ((dayMs(end) - dayMs(start)) / 60000) * symbols.length * bytesPerMinute / 1e9 : 0;
   const share = (symbol) => cover?.coverage[symbol];
   const absent = cover ? symbols.filter((symbol) => !share(symbol) || share(symbol).bars === 0) : [];
   const partial = cover ? symbols.filter((symbol) => share(symbol)?.bars > 0 && share(symbol).coverage < 0.98) : [];
-  const canRun = !busy && !downloading && validDates && coins.length > 0 && timeframes.length > 0 && cover && absent.length === 0;
-  const downloadButton = (
-    <Button color="inherit" size="small" onClick={fetchData} disabled={downloading}
-      startIcon={downloading ? <CircularProgress size={14} color="inherit" /> : <CloudDownloadIcon />}>
-      {downloading ? 'Downloading…' : 'Download'}
-    </Button>
-  );
+  const outside = validDates && bounds && (start < bounds.first || end > bounds.last);
+  const canRun = !busy && validDates && coins.length > 0 && timeframes.length > 0 && cover && absent.length === 0
+    && !oneMinuteTooLong;
 
   return (
     <>
-      <Autocomplete multiple freeSolo size="small" options={known} value={coins} sx={{ mb: 2 }}
-        onChange={(event, value) => setCoins([...new Set(value.map((v) => v.trim().toUpperCase()).filter((v) => v && v !== leader))])}
-        renderTags={(value, getTagProps) => value.map((coin, index) => {
-          const { key, ...tag } = getTagProps({ index });
-          return <Chip key={key} size="small" label={coin} color={stored[coin] ? 'primary' : 'default'}
-            variant={stored[coin] ? 'filled' : 'outlined'} {...tag} />;
-        })}
-        renderInput={(params) => (
-          <TextField {...params} label={`Coins to study against ${leader}`}
-            helperText="Filled chips have one-minute bars stored. Type a symbol and press Enter to add any coin traded against USDT on Binance." />
-        )} />
-
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 2 }}>
-        <TextField size="small" type="date" label="From" value={start} onChange={(e) => setStart(e.target.value)}
-          InputLabelProps={{ shrink: true }} sx={{ width: 170 }} />
-        <TextField size="small" type="date" label="To" value={end} onChange={(e) => setEnd(e.target.value)}
-          InputLabelProps={{ shrink: true }} sx={{ width: 170 }} />
-        {PRESETS.map(({ label, days }) => {
-          const wanted = end ? isoDay(dayMs(end) - (days - 1) * DAY_MS) : '';
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mb: 1 }}>
+        <Typography variant="subtitle2">Downloaded price history</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ flexGrow: 1 }}>
+          {leader} is always included. Tick the coins to study ({coins.length} of {available.length}).
+        </Typography>
+        <Button size="small" onClick={() => setCoins(allChosen ? [] : available.map((row) => row.symbol))}>
+          {allChosen ? 'None' : 'All'}
+        </Button>
+        {onOpenDownload && <Button size="small" onClick={onOpenDownload}>Download more</Button>}
+      </Box>
+      <DataTable columns={[{ label: '', align: 'left' }, { label: 'Coin', align: 'left' }, { label: 'From', align: 'left' },
+        { label: 'To', align: 'left' }, 'Months', 'One-minute bars']} maxHeight={300}>
+        {[stored[leader], ...available].map((row) => {
+          const isLeader = row.symbol === leader;
+          const ticked = isLeader || coins.includes(row.symbol);
           return (
-            <Chip key={label} label={label} variant={start === wanted ? 'filled' : 'outlined'}
-              color={start === wanted ? 'primary' : 'default'} aria-pressed={start === wanted}
-              onClick={() => end && setStart(wanted)} />
+            <TableRow key={row.symbol} hover selected={ticked && !isLeader} onClick={() => !isLeader && toggle(row.symbol)}
+              sx={{ cursor: isLeader ? 'default' : 'pointer' }}>
+              <TableCell padding="checkbox">
+                <Checkbox size="small" checked={ticked} disabled={isLeader}
+                  inputProps={{ 'aria-label': isLeader ? `${row.symbol} is always included` : `Study ${row.symbol}` }} />
+              </TableCell>
+              <TableCell sx={{ fontWeight: 600 }}>
+                {row.symbol}{isLeader && <Chip size="small" variant="outlined" label="leader" sx={{ ml: 1 }} />}
+              </TableCell>
+              <TableCell>{row.first}</TableCell>
+              <TableCell>{row.last}</TableCell>
+              <TableCell align="right">{row.months}</TableCell>
+              <TableCell align="right">{intFmt(row.bars)}</TableCell>
+            </TableRow>
           );
         })}
-        <Chip label="All that is stored" variant="outlined" onClick={allStored} />
+      </DataTable>
+
+      <Typography variant="subtitle2" sx={{ mt: 3, mb: 1 }}>Period</Typography>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 1 }}>
+        <TextField size="small" type="date" label="From" value={start} onChange={(e) => setStart(e.target.value)}
+          InputLabelProps={{ shrink: true }} inputProps={{ min: bounds?.first, max: bounds?.last }} sx={{ width: 170 }} />
+        <TextField size="small" type="date" label="To" value={end} onChange={(e) => setEnd(e.target.value)}
+          InputLabelProps={{ shrink: true }} inputProps={{ min: bounds?.first, max: bounds?.last }} sx={{ width: 170 }} />
+        {PRESETS.map(({ label, days }) => {
+          const wanted = bounds ? isoDay(dayMs(bounds.last) - (days - 1) * DAY_MS) : '';
+          const fits = bounds && wanted >= bounds.first;
+          const active = fits && start === wanted && end === bounds.last;
+          return (
+            <Chip key={label} label={label} variant={active ? 'filled' : 'outlined'} color={active ? 'primary' : 'default'}
+              aria-pressed={active} disabled={!fits} onClick={() => { setStart(wanted); setEnd(bounds.last); }} />
+          );
+        })}
+        {bounds && (
+          <Chip label={`Everything stored (${bounds.first} → ${bounds.last})`}
+            variant={start === bounds.first && end === bounds.last ? 'filled' : 'outlined'}
+            color={start === bounds.first && end === bounds.last ? 'primary' : 'default'} onClick={useEverything} />
+        )}
       </Box>
+      <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 2 }}>
+        Only the dates stored for {leader} and the ticked coins can be chosen. A coin listed later than the start of the
+        period simply joins the study from its first day.
+      </Typography>
 
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 3, mb: 2 }}>
         <Box>
@@ -165,36 +192,41 @@ function StudyForm({ options, busy, onRun, onDataChanged }) {
         </Typography>
       </Box>
 
+      {coins.length === 0 && <Alert severity="info" sx={{ mb: 2 }}>Tick at least one coin to study.</Alert>}
       {!validDates && <Alert severity="warning" sx={{ mb: 2 }}>The period must end after it starts.</Alert>}
-      {validDates && memoryGb > MEMORY_WARN_GB && (
+      {outside && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          The period reaches outside what is stored ({bounds.first} to {bounds.last} for these coins); only the stored
+          part is studied.
+        </Alert>
+      )}
+      {oneMinuteTooLong && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          1-minute bars keep every minute of every coin in memory, so they can be studied over a year at most
+          (this period is {months} months). Choose a shorter period, or leave 1m out to study longer ones.
+        </Alert>
+      )}
+      {validDates && !oneMinuteTooLong && memoryGb > MEMORY_WARN_GB && (
         <Alert severity="warning" sx={{ mb: 2 }}>
           This study would hold about {memoryGb.toFixed(1)} GB in memory ({months} months of one-minute bars for{' '}
           {symbols.length} coins). That can make the computer or the server run out of memory. Choose a shorter period
-          or fewer coins, or leave out the 5-minute bars, which take most of it.
-        </Alert>
-      )}
-      {cover && cover.ready && (
-        <Alert severity="success" sx={{ mb: 2 }}>
-          One-minute bars are stored for {symbols.length === 2 ? 'both coins' : `all ${symbols.length} coins`} over
-          these {months} months.
+          or fewer coins, or leave out the {timeframes.includes('1m') ? '1-minute' : '5-minute'} bars, which take most of it.
         </Alert>
       )}
       {absent.length > 0 && (
-        <Alert severity="warning" sx={{ mb: 2 }} action={downloadButton}>
-          Nothing is stored for {absent.join(', ')} in this period. Download fetches the one-minute bars from the
-          Binance public archive: about {months * absent.length} monthly files, a few seconds each.
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          Nothing is stored for {absent.join(', ')} in this period. Untick {absent.length === 1 ? 'it' : 'them'}, or
+          choose a period inside the dates listed above.
         </Alert>
       )}
       {absent.length === 0 && partial.length > 0 && (
-        <Alert severity="info" sx={{ mb: 2 }} action={downloadButton}>
-          Stored for part of the period only: {partial.map((symbol) => `${symbol} ${Math.round(share(symbol).coverage * 100)}%`).join(', ')}.
-          The study uses what is there. Download fetches the rest; a coin listed later simply starts later.
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Part of the period only: {partial.map((symbol) => `${symbol} ${Math.round(share(symbol).coverage * 100)}%`).join(', ')}.
+          The study uses what is there.
         </Alert>
       )}
-      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
-      <JobProgress job={downloading || download?.status === 'failed' ? download : null} />
 
-      <Button variant="contained" size="large" disabled={!canRun} sx={{ mt: downloading ? 2 : 0 }}
+      <Button variant="contained" size="large" disabled={!canRun}
         onClick={() => onRun({ coins, start, end, timeframes, threshold })}
         startIcon={busy ? <CircularProgress size={18} color="inherit" /> : <PlayArrowIcon />}>
         {busy ? 'Studying…' : 'Run the study'}

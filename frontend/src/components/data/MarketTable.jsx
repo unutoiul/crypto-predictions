@@ -87,8 +87,10 @@ function ReactionChip({ row }) {
  * Every coin with its liquidity and its reaction to the leaders: filter, sort, tick to select.
  * `leaders` name the lead-lag columns, which stay empty until the scan has a result.
  * `selected` is a list of symbols; `onSelect(symbols, checked)` adds or removes them.
+ * `liquidityOnly` leaves out everything about the reaction to the leaders: the table is then
+ * the liquidity ranking alone. With `maxHeight` the rows scroll under a fixed header.
  */
-function MarketTable({ rows, tiers, leaders, scan, selected, onSelect }) {
+function MarketTable({ rows, tiers, leaders = [], scan = null, selected, onSelect, liquidityOnly = false, maxHeight }) {
   const [tier, setTier] = useState('all');
   const [lateOnly, setLateOnly] = useState(false);
   const [query, setQuery] = useState('');
@@ -124,8 +126,10 @@ function MarketTable({ rows, tiers, leaders, scan, selected, onSelect }) {
     { key: 'trades', label: '24h trades', align: 'right' },
     ...leaders.flatMap((leader) => fields.map(({ field, label, help }) => (
       { key: `${leader}:${field}`, group: leader, label, align: 'right', help: help(leader) }))),
-    { label: 'Reaction', align: 'left' },
-    { key: 'quiet', label: 'Quiet min', align: 'right' },
+    ...(liquidityOnly ? [] : [
+      { label: 'Reaction', align: 'left' },
+      { key: 'quiet', label: 'Quiet min', align: 'right' },
+    ]),
   ];
   const sortBy = (column) => setSort((current) => ({
     key: column.key,
@@ -149,16 +153,18 @@ function MarketTable({ rows, tiers, leaders, scan, selected, onSelect }) {
             Bottom {BOTTOM}
           </ToggleButton>
         </ToggleButtonGroup>
-        <Chip label={`Reacting late${scan ? ` ${lateCount}` : ''}`} disabled={!scan} aria-pressed={lateOnly}
-          color={lateOnly ? 'warning' : 'default'} variant={lateOnly ? 'filled' : 'outlined'}
-          onClick={() => setLateOnly((on) => !on)} />
+        {!liquidityOnly && (
+          <Chip label={`Reacting late${scan ? ` ${lateCount}` : ''}`} disabled={!scan} aria-pressed={lateOnly}
+            color={lateOnly ? 'warning' : 'default'} variant={lateOnly ? 'filled' : 'outlined'}
+            onClick={() => setLateOnly((on) => !on)} />
+        )}
         <TextField size="small" placeholder="Search coin" value={query} onChange={(e) => setQuery(e.target.value)}
           sx={{ ml: 'auto', width: 200 }} inputProps={{ 'aria-label': 'Search coin', name: 'coin-search' }}
           InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
       </Box>
 
-      <TableContainer>
-        <Table size="small" sx={{ '& .MuiTableCell-root': { whiteSpace: 'nowrap', px: 1 }, '& .MuiTableSortLabel-icon': { fontSize: 16, mx: 0.25 } }}>
+      <TableContainer sx={maxHeight ? { maxHeight } : undefined}>
+        <Table size="small" stickyHeader={Boolean(maxHeight)} sx={{ '& .MuiTableCell-root': { whiteSpace: 'nowrap', px: 1 }, '& .MuiTableSortLabel-icon': { fontSize: 16, mx: 0.25 } }}>
           <TableHead>
             <TableRow>
               <TableCell padding="checkbox">
@@ -216,8 +222,12 @@ function MarketTable({ rows, tiers, leaders, scan, selected, onSelect }) {
                   <TableCell align="right" sx={numeric}>{intFmt(row.trades_24h)}</TableCell>
                   {leaders.flatMap((leader) => fields.map(({ field, later }) => (
                     <LagCell key={`${leader}:${field}`} row={row} leader={leader} field={field} edges={later ? laterEdges : edges} />)))}
-                  <TableCell><ReactionChip row={row} /></TableCell>
-                  <TableCell align="right" sx={numeric}>{row.lag ? `${num(row.lag.quiet_pct, 0)}%` : '–'}</TableCell>
+                  {!liquidityOnly && (
+                    <>
+                      <TableCell><ReactionChip row={row} /></TableCell>
+                      <TableCell align="right" sx={numeric}>{row.lag ? `${num(row.lag.quiet_pct, 0)}%` : '–'}</TableCell>
+                    </>
+                  )}
                 </TableRow>
               );
             })}
