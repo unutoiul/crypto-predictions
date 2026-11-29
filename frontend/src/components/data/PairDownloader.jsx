@@ -9,6 +9,7 @@ import Loading from '../common/Loading';
 import SectionCard from '../common/SectionCard';
 import DownloadControls from './DownloadControls';
 import MarketSummary from './MarketSummary';
+import LagProfile from './LagProfile';
 import MarketTable from './MarketTable';
 
 /**
@@ -116,6 +117,7 @@ function PairDownloader({ onAddLog, onDownloaded }) {
           )}
           <MarketTable rows={rows} tiers={universe.tiers} leaders={measured} scan={scan.result}
             selected={selected} onSelect={select} />
+          <LagProfile rows={rows} leaders={measured} scan={scan.result} />
           <Divider sx={{ my: 2 }} />
           <DownloadControls leaders={leaders} selected={selected} onRemove={(symbol) => select([symbol], false)}
             onClear={() => setSelected([])} progress={progress} onDownload={download} />

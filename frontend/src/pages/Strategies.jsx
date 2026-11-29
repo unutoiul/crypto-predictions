@@ -146,7 +146,7 @@ function StrategyReport({ strategy, onLive }) {
   );
 }
 
-/** Step 3: build a stop and three targets for the chosen patterns and test them on months not seen. */
+/** Step 4: build a stop and three targets for the chosen patterns and test them on months not seen. */
 function Strategies({ onAddLog, onNavigate }) {
   const { options, lists, selected, select, reload, remove, chosen, choose, error, clearError } = usePipeline('analysis', 'training', 'strategy');
   const [trainingChoice, setTrainingChoice] = useState('');

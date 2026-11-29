@@ -20,7 +20,7 @@ const DEFAULT_SETTINGS = {
 };
 
 /** Start a run (train the models, pick thresholds, backtest) and choose which saved run to look at. */
-function TrainingLab({ onAddLog }) {
+function TrainingLab({ onAddLog, onOpenData }) {
   const { runs, listed, runId, select, reload, remove, error: runsError, clearError } = useRuns();
   const [regimes, setRegimes] = useState([]);
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
@@ -98,8 +98,9 @@ function TrainingLab({ onAddLog }) {
           {busy ? 'Running…' : 'Start'}
         </Button>
         {mode === 'regimes' && !loading && regimes.length > 0 && regimes.every((r) => !r.ready) && (
-          <Alert severity="warning" sx={{ mt: 2 }}>
-            No research data is stored yet. Open the Data Download tab and download the research data sets first.
+          <Alert severity="warning" sx={{ mt: 2 }}
+            action={onOpenData && <Button color="inherit" size="small" onClick={onOpenData}>Open Data</Button>}>
+            No research data is stored yet. Download the research data sets in the Data view of this tab first.
           </Alert>
         )}
         {problem && (

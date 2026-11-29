@@ -109,6 +109,60 @@ def test_scan_tells_an_immediate_reaction_from_a_late_one_and_ignores_the_open_b
         closed["results"]["LAGA"]["leaders"]["BTC"]["lag1"])
 
 
+def test_scan_finds_a_coin_that_answers_minutes_later(frames):
+    import polars as pl
+
+    btc = frames["BTC"]
+    r_btc = np.diff(np.log(btc["close"].to_numpy()), prepend=np.log(btc["close"][0]))
+    rng = np.random.default_rng(4)
+    late = 0.6 * np.concatenate([np.zeros(7), r_btc[:-7]]) + rng.normal(0.0, 0.0003, len(r_btc))   # 7 minutes behind
+    close = 50.0 * np.exp(np.cumsum(late))
+    slow = btc.with_columns(pl.Series("close", close), pl.Series("open", np.concatenate([[50.0], close[:-1]])),
+                            pl.Series("high", close * 1.0001), pl.Series("low", close * 0.9999))
+    out = market.lead_lag(["SLOW", "LAGA", "SYNC"], ("BTC",), fetcher({**frames, "SLOW": slow}), now_ms=now_after(frames))
+    assert out["max_lag"] == market.MAX_LAG and out["later_floor"] > out["noise_floor"]
+    read = out["results"]["SLOW"]["leaders"]["BTC"]
+    assert read["kind"] == "slow" and read["peak_lag"] == 7 and read["peak"] > 0.7
+    assert abs(read["lag0"]) < out["noise_floor"] and abs(read["lag1"]) < out["noise_floor"]
+    assert len(read["profile"]) == market.MAX_LAG + 1 and read["profile"][7] == read["peak"]
+    assert read["later"] == pytest.approx(sum(read["profile"][2:])) and read["later"] > out["later_floor"]
+    laga = out["results"]["LAGA"]["leaders"]["BTC"]
+    assert laga["kind"] == "lagged" and laga["peak_lag"] == 1      # one minute late stays "lagged"
+    assert out["results"]["SYNC"]["leaders"]["BTC"]["kind"] == "immediate"
+
+
+def test_recent_minutes_are_read_page_by_page_back_from_now(monkeypatch):
+    from routes import market_routes
+
+    minute = 60_000
+    listed = [[t * minute, "1", "1", "1", "1"] for t in range(2500)]     # a coin with 2,500 minutes of history
+    calls = []
+
+    class Answer:
+        status_code = 200
+
+        def __init__(self, rows):
+            self.rows = rows
+
+        def json(self):
+            return self.rows
+
+        def raise_for_status(self):
+            return None
+
+    def get(url, params=None, timeout=None):
+        calls.append(dict(params))
+        upto = [k for k in listed if "endTime" not in params or k[0] <= params["endTime"]]
+        return Answer(upto[-params["limit"]:])
+
+    monkeypatch.setattr(market_routes.http, "get", get)
+    rows = market_routes._recent_klines("SLOWUSDT", 3000)
+    assert [k[0] for k in rows] == [t * minute for t in range(2500)]       # oldest first, no gaps, no repeats
+    assert [c["limit"] for c in calls] == [1000, 1000, 1000] and "endTime" not in calls[0]
+    assert calls[1]["endTime"] == 1500 * minute - 1
+    assert len(market_routes._recent_klines("SLOWUSDT", 1000)) == 1000
+
+
 def test_scan_skips_coins_without_enough_bars_and_reports_a_missing_leader(frames):
     real = fetcher(frames, missing={"SYNC"})
 
@@ -125,7 +179,10 @@ def test_scan_skips_coins_without_enough_bars_and_reports_a_missing_leader(frame
     assert out["leaders"] == ["BTC"]                                # ETH could not be fetched: BTC alone leads
     assert out["skipped"] == {"SYNC": "no recent bars on Binance", "NEW": "only 59 recent bars",
                               "DOWN": "no recent bars on Binance"}
-    assert out["results"]["FLAT"]["leaders"]["BTC"] == {"lag0": 0.0, "lag1": 0.0, "isi": 0.0, "kind": "none"}
+    flat = out["results"]["FLAT"]["leaders"]["BTC"]
+    assert {k: flat[k] for k in ("lag0", "lag1", "isi", "kind", "later", "peak")} == {
+        "lag0": 0.0, "lag1": 0.0, "isi": 0.0, "kind": "none", "later": 0.0, "peak": 0.0}
+    assert flat["profile"] == [0.0] * (market.MAX_LAG + 1)
     assert out["results"]["LAGA"]["leaders"]["BTC"]["kind"] == "lagged"
 
     none = market.lead_lag(["LAGA"], ("BTC", "ETH"), fetcher(frames, missing={"BTC", "ETH"}), now_ms=now_after(frames))

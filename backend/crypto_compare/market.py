@@ -41,6 +41,8 @@ TIER_CUTS = (10, 50)
 
 MIN_BARS = 120      # fewer one-minute returns than this and a correlation is not worth showing
 NOISE_SIGMAS = 3.0  # a correlation below 3 / sqrt(bars) cannot be told from zero
+MAX_LAG = 15        # minutes after the leader's move over which a coin's answer is measured
+ISI_LAGS = 5        # the paper's ISI (Eq. 1) averages the first five minutes
 
 Progress = Callable[[int, int, str], None]
 
@@ -106,13 +108,17 @@ def _on_grid(bars: dict[int, tuple[float, float]], grid: list[int]) -> tuple[np.
 
 
 def lead_lag(symbols: list[str], leaders: tuple[str, ...], fetch: Fetcher, *, bars: int = 1000,
-             quote: str = "USDT", now_ms: int | None = None, max_lag: int = 5, workers: int = 12,
+             quote: str = "USDT", now_ms: int | None = None, max_lag: int = MAX_LAG, workers: int = 12,
              progress: Progress | None = None) -> dict[str, Any]:
     """How each coin's one-minute returns line up with each leader's over the last ``bars`` closed minutes.
 
     Per coin and leader: ``lag0`` (same minute), ``lag1`` (the leader moved one minute earlier),
-    ``isi`` and ``kind`` (``lagged`` / ``immediate`` / ``mixed`` / ``none`` when nothing clears the
-    noise floor). ``quiet_pct`` is the share of minutes in which the coin did not trade: a late
+    ``profile`` (the correlation with the leader's move 0, 1, ... ``max_lag`` minutes earlier),
+    ``later`` (the sum of the profile from minute 2 on: how much of the answer comes after the
+    first minute), ``peak_lag`` / ``peak`` (the later minute with the strongest correlation),
+    ``isi`` and ``kind``: ``lagged`` (still answering one minute later), ``slow`` (the answer comes
+    two or more minutes later), ``immediate``, ``mixed``, or ``none`` when nothing clears the
+    noise floor. ``quiet_pct`` is the share of minutes in which the coin did not trade: a late
     reaction there is mostly a stale price. Coins without enough recent bars go to ``skipped``.
     """
     now_ms = int(time.time() * 1000) if now_ms is None else now_ms
@@ -133,7 +139,8 @@ def lead_lag(symbols: list[str], leaders: tuple[str, ...], fetch: Fetcher, *, ba
     lead_returns = {name: log_returns(_on_grid(found, grid)[0]) for name, found in lead_bars.items()}
     names = list(lead_returns)
     out.update(leaders=names, bars=len(grid), window_start_ms=grid[0], as_of_ms=grid[-1] + MS_PER_MINUTE,
-               noise_floor=NOISE_SIGMAS / np.sqrt(len(grid) - 1))
+               noise_floor=NOISE_SIGMAS / np.sqrt(len(grid) - 1), max_lag=int(max_lag),
+               later_floor=NOISE_SIGMAS * np.sqrt(max(max_lag - 1, 1)) / np.sqrt(len(grid) - 1))
     if len(names) > 1:
         out["leader_corr"] = cross_correlation(lead_returns[names[1]], lead_returns[names[0]], 0)[0]
 
@@ -148,11 +155,20 @@ def lead_lag(symbols: list[str], leaders: tuple[str, ...], fetch: Fetcher, *, ba
         floor = NOISE_SIGMAS / np.sqrt(n)
         item: dict[str, Any] = {"bars": n, "trades": int(trades[listed].sum()),
                                 "quiet_pct": float((trades[listed] == 0).mean() * 100), "leaders": {}}
+        later_floor = NOISE_SIGMAS * np.sqrt(max(max_lag - 1, 1)) / np.sqrt(n)
         for name, r_lead in lead_returns.items():
             xc = cross_correlation(r_alt, r_lead, max_lag)
+            profile = [float(xc[-k]) for k in range(max_lag + 1)]
+            later = float(sum(profile[2:]))
+            peak_lag = int(np.argmax(profile[1:])) + 1
             clear = max(abs(xc[0]), abs(xc[-1])) >= floor
-            item["leaders"][name] = {"lag0": xc[0], "lag1": xc[-1], "isi": immediate_sensitivity(xc, max_lag),
-                                     "kind": reaction_kind(xc, floor) if clear else "none"}
+            kind = reaction_kind(xc, floor) if clear else "none"
+            # the answer that comes two or more minutes late, as a whole and at its strongest minute
+            if kind != "lagged" and later >= later_floor and peak_lag >= 2 and profile[peak_lag] >= floor:
+                kind = "slow"
+            item["leaders"][name] = {"lag0": xc[0], "lag1": xc[-1], "isi": immediate_sensitivity(xc, min(ISI_LAGS, max_lag)),
+                                     "kind": kind, "profile": profile, "later": later, "peak_lag": peak_lag,
+                                     "peak": profile[peak_lag]}
         return item, ""
 
     todo = [s for s in dict.fromkeys(symbols) if s not in leaders]

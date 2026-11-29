@@ -280,10 +280,12 @@ def test_market_universe_and_scan_job(client, frames, monkeypatch):
     job = wait_for(client, resp.json()["id"])
     assert job["status"] == "completed", job
     result = job["result"]
-    assert result["leaders"] == ["BTC"] and result["bars"] == 1000          # no ETH in the synthetic market
+    assert result["leaders"] == ["BTC"] and result["bars"] == market_routes.SCAN_BARS   # no ETH in the synthetic market
+    assert len(result["results"]["LAGA"]["leaders"]["BTC"]["profile"]) == result["max_lag"] + 1
     assert result["results"]["LAGA"]["leaders"]["BTC"]["kind"] == "lagged"
     assert result["results"]["SYNC"]["leaders"]["BTC"]["kind"] == "immediate"
-    assert any("1 of 2 coins still follow BTC one minute later" in line["message"] for line in job["logs"])
+    assert any("1 of 2 coins still follow BTC one minute later; 0 more answer it 2 to 15 minutes later" in line["message"]
+               for line in job["logs"])
     assert client.get("/api/research/jobs", params={"kind": "scan"}).json()["jobs"][0]["id"] == job["id"]
 
     # a second request while a scan is running joins it instead of querying Binance twice

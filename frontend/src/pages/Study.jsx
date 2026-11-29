@@ -23,7 +23,7 @@ const COLUMNS = [
   },
 ];
 
-/** Step 1: study how the chosen coins respond to Bitcoin impacts. The saved study is what training starts from. */
+/** Step 2: study how the chosen coins respond to Bitcoin impacts. The saved study is what training starts from. */
 function Study({ onAddLog, onNavigate }) {
   const { options, lists, selected, select, reload, remove, refreshOptions, error, clearError } = usePipeline('analysis', 'training', 'strategy');
   const log = (message, type = 'info') => onAddLog && onAddLog(message, type);
@@ -60,7 +60,7 @@ function Study({ onAddLog, onNavigate }) {
       <Trail current="analysis" {...chain} onNavigate={onNavigate} />
 
       <SectionCard title="New study"
-        subtitle="The study uses the one-minute bars in the research store and builds the longer bars from them.">
+        subtitle="The study uses the one-minute price history downloaded in step 1 and builds the longer bars from it. If your choice needs bars that are not stored yet, it offers to download them here.">
         {options ? <StudyForm options={options} busy={step.busy} onRun={run} onDataChanged={refreshOptions} /> : <Loading />}
         {problem && (
           <Alert severity="error" sx={{ mt: 2 }} onClose={() => { step.clearError(); clearError(); deletion.clear(); }}>{problem}</Alert>

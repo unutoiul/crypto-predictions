@@ -20,12 +20,10 @@ import ImpactMonitor from '../components/pipeline/ImpactMonitor';
 import SignalCard from '../components/pipeline/SignalCard';
 import SignalPlan from '../components/pipeline/SignalPlan';
 import SignalTable from '../components/pipeline/SignalTable';
-import StrategyTable from '../components/pipeline/StrategyTable';
 import { Trail, lineage } from '../components/pipeline/shared';
 
 const CLOCK_MS = 15000;
 const running = (signal) => signal.state === 'new' || signal.state === 'open';
-const noop = () => {};
 
 function Signals({ connected, onNavigate, onContext }) {
   const { lists, selected, select } = usePipeline('analysis', 'training', 'strategy');
@@ -100,7 +98,8 @@ function Signals({ connected, onNavigate, onContext }) {
           <Button variant="outlined" startIcon={<RefreshIcon />} onClick={refresh}>Refresh</Button>
         </Box>
         {strategy && built.length > 0 && (
-          <Alert severity={paid.length ? 'success' : 'warning'} sx={{ mt: 2 }}>
+          <Alert severity={paid.length ? 'success' : 'warning'} sx={{ mt: 2 }}
+            action={<Button color="inherit" size="small" onClick={() => onNavigate('/backtest')}>Open its backtest</Button>}>
             {paid.length
               ? `${paid.length} of this strategy's ${built.length} patterns have a tested edge; their signals are marked.`
               : `None of this strategy's ${built.length} patterns has a tested edge. The signals below show what it would do; ${best ? `on months not seen, the best pattern made ${pct(best.oos.net, 2)} a trade after costs` : 'in the test no month was worth trading any of them'}. Read them as a monitor, not as recommendations.`}
@@ -152,8 +151,8 @@ function Signals({ connected, onNavigate, onContext }) {
             {live.recent.closed > 0 && (
               <Typography variant="body2" sx={{ mb: 1.5 }}>
                 {intFmt(live.recent.closed)} have finished: {intFmt(live.recent.wins)} made money, {pct(live.recent.net, 2)} a
-                trade after costs on average. A few dozen trades prove nothing either way; the backtest below is the
-                measure.
+                trade after costs on average. A few dozen trades prove nothing either way; the strategy&apos;s result
+                in the Backtest tab is the measure.
               </Typography>
             )}
             <SignalTable signals={earlier} selectedId={picked?.id} onSelect={setChosen} />
@@ -161,19 +160,12 @@ function Signals({ connected, onNavigate, onContext }) {
         </>
       )}
 
-      {strategy && built.length > 0 && (
-        <SectionCard title="What the backtest said about these patterns"
-          subtitle={`Each row is one pattern of the strategy with the trade plan it uses live, and its result on months that played no part in choosing the plan. Costs: ${pct(strategy.settings.cost_bps / 1e4, 2, false)} a round trip.`}
-          actions={<Button size="small" onClick={() => onNavigate('/backtest')}>Open the backtest</Button>}>
-          <StrategyTable items={strategy.items} openKey="" onOpen={noop} />
-        </SectionCard>
-      )}
     </>
   );
 }
 
 /**
- * Step 4: the chosen strategy read on the bars that have just closed, and the market around it.
+ * Step 5: the chosen strategy read on the bars that have just closed, and the market around it.
  * Everything here is analysis: nothing places orders.
  */
 function LiveDashboard({ connected, onNavigate }) {
@@ -200,7 +192,7 @@ function LiveDashboard({ connected, onNavigate }) {
       {view === 'context' && (
         <>
           <SectionTitle title="Market context and longer-horizon forecasts"
-            note="A separate model on hourly bars: where the market stands, which events are ahead, and for each coin the chance that it is higher in 4 hours, a day or three days. It does not come from the four steps; use it as the background to their signals." />
+            note="A separate model on hourly bars: where the market stands, which events are ahead, and for each coin the chance that it is higher in 4 hours, a day or three days. It is not built from your study, training and strategy; use it as the background to their signals." />
           <Box sx={{ mt: 2 }}><TradeDesk connected={connected} /></Box>
         </>
       )}

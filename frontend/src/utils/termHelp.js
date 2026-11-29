@@ -175,6 +175,8 @@ export const termHelp = {
   // The four steps: study, patterns, strategies, live signals
   Analysis: explain('Measures what each coin did when Bitcoin made a large move, and in the bars after it.',
     'After a 1% Bitcoin jump in 15 minutes, did the coin rise further over the next three hours?'),
+  'Data for the paper study': explain('The price data the paper study works on. It is separate from the price history of step 1.',
+    'Download the bull-market period of early 2024, then run the lag analysis on it.'),
   'Training the one-minute models': paperTraining,
   'Backtest of the one-minute strategy': paperBacktest,
   'One-minute signals': explain('What the paper’s entry and hold models say about the minute that is starting.',

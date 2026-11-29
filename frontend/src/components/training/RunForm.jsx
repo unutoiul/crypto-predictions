@@ -64,7 +64,7 @@ function BacktestForm({ value, onChange, regimes, loading }) {
             const chosen = selectedRegimes.includes(regime.name);
             return (
               <Tooltip key={regime.name} arrow
-                title={regime.ready ? `${regime.start} → ${regime.end}` : 'Data not downloaded yet (Data Download tab)'}>
+                title={regime.ready ? `${regime.start} → ${regime.end}` : 'Data not downloaded yet: see the Data view of this tab'}>
                 <span>
                   <Chip label={regime.label} onClick={() => toggleRegime(regime.name)} disabled={!regime.ready}
                     aria-pressed={chosen} color={chosen ? 'primary' : 'default'} variant={chosen ? 'filled' : 'outlined'} />

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Autocomplete, Box, Button, Chip, CircularProgress, TableCell, TableRow, TextField, Typography } from '@mui/material';
-import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
 import api from '../../services/api';
 import { useJob, findActiveJob } from '../../hooks/useJob';
@@ -21,11 +20,13 @@ const EARLIEST = '2017-01-01';    // before Binance's first USDT pairs
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 const monthsBetween = (from, to) => Math.max(1, Math.round((new Date(to) - new Date(from)) / (30.44 * DAY_MS)));
 
+const TITLE = 'Download price history';
+
 /**
- * One-minute bars for the four steps: choose coins and how far back, and they are fetched from
- * the Binance public archive into the research store. The Analysis tab studies what is stored here.
+ * Step 1, the only download steps 2 to 5 need: choose coins and how far back, and their one-minute
+ * bars are fetched from the Binance public archive. The Analysis tab studies what is stored here.
  */
-function PipelineData({ onAddLog, onNavigate }) {
+function PipelineData({ onAddLog }) {
   const { options, refreshOptions } = usePipeline();
   const [coins, setCoins] = useState(null);
   const [days, setDays] = useState(null);
@@ -67,7 +68,7 @@ function PipelineData({ onAddLog, onNavigate }) {
       .catch((e) => setError(e.message));
   }, [span, missingListings.join(',')]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!options) return <SectionCard title="Bars for the four steps"><Loading /></SectionCard>;
+  if (!options) return <SectionCard title={TITLE}><Loading /></SectionCard>;
 
   const end = isoDay(Date.now() - DAY_MS);
   const isMax = span === MAX;
@@ -95,13 +96,8 @@ function PipelineData({ onAddLog, onNavigate }) {
 
   return (
     <SectionCard
-      title="Bars for the four steps"
+      title={TITLE}
       subtitle={`One-minute bars of ${leader} and the coins you want to study, from the Binance public archive (checksums verified). The 5-minute to 1-hour bars of the Analysis, Training and Backtest tabs are built from them.`}
-      actions={onNavigate && (
-        <Button variant="outlined" endIcon={<ArrowForwardIcon />} onClick={() => onNavigate('/analysis')} sx={{ textTransform: 'none' }}>
-          Study what is stored
-        </Button>
-      )}
     >
       <Autocomplete multiple freeSolo size="small" options={known} value={chosen} sx={{ mb: 2 }}
         onChange={(event, value) => setCoins([...new Set(value.map((v) => v.trim().toUpperCase()).filter((v) => v && v !== leader))])}
@@ -150,7 +146,11 @@ function PipelineData({ onAddLog, onNavigate }) {
       {error && <Alert severity="error" sx={{ mt: 2 }} onClose={() => setError('')}>{error}</Alert>}
       <JobProgress job={job} />
 
-      <Typography variant="subtitle2" sx={{ mt: 3, mb: 1 }}>Stored one-minute bars</Typography>
+      <Typography variant="subtitle2" sx={{ mt: 3 }}>What is stored</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        Every coin that has one-minute bars stored, including those the paper study downloaded. The Analysis tab
+        can study any of them.
+      </Typography>
       {options.stored.length === 0 ? (
         <Typography variant="body2" color="text.secondary">Nothing is stored yet.</Typography>
       ) : (

@@ -1,28 +1,29 @@
-import { useState } from 'react';
-import { Alert } from '@mui/material';
+import { Box, Button, Typography } from '@mui/material';
 import PageHeader from '../components/common/PageHeader';
 import PipelineData from '../components/data/PipelineData';
-import ResearchDatasets from '../components/data/ResearchDatasets';
-import PairDownloader from '../components/data/PairDownloader';
-import DownloadedData from '../components/data/DownloadedData';
 
+/**
+ * Step 1: store the one-minute price history that steps 2 to 5 work on. Nothing else lives here:
+ * the paper study keeps its own data sets in its own tab.
+ */
 function DataDownload({ onAddLog, onNavigate }) {
-  const [downloadCount, setDownloadCount] = useState(0);
   return (
     <>
       <PageHeader title="Data Download">
-        Start in <strong>Bars for the four steps</strong>: choose the coins and how far back, and select{' '}
-        <strong>Download</strong>. What is stored there is what the <strong>Analysis</strong> tab studies. The
-        research data sets and the market screen further down belong to the paper study.
+        Choose the coins and how far back, and select <strong>Download</strong>. That is all the next steps need:{' '}
+        <strong>Analysis</strong> studies these prices, and <strong>Training</strong>, <strong>Backtest</strong> and
+        the <strong>Live Dashboard</strong> build on what it finds.
       </PageHeader>
-      <PipelineData onAddLog={onAddLog} onNavigate={onNavigate} />
-      <ResearchDatasets onAddLog={onAddLog} />
-      <PairDownloader onAddLog={onAddLog} onDownloaded={() => setDownloadCount((count) => count + 1)} />
-      <DownloadedData onAddLog={onAddLog} refreshTrigger={downloadCount} />
-      <Alert severity="info">
-        <strong>Tip:</strong> The research data sets feed the Paper study tab. The pair downloads are saved as CSV
-        files; one-minute files can be added to the research store with the button under the research data sets.
-      </Alert>
+      <PipelineData onAddLog={onAddLog} />
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
+        <Typography variant="body2" color="text.secondary">
+          The market regimes of the paper, the Market Universe screen and the CSV files belong to the paper study and
+          are in its own tab.
+        </Typography>
+        <Button size="small" onClick={() => onNavigate('/paper#data')} sx={{ textTransform: 'none' }}>
+          Open the paper study&apos;s data
+        </Button>
+      </Box>
     </>
   );
 }

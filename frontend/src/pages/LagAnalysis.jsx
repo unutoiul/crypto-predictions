@@ -48,7 +48,7 @@ function predictionColumns(from, to) {
   ];
 }
 
-function LagAnalysis({ onAddLog }) {
+function LagAnalysis({ onAddLog, onOpenData }) {
   const [regimes, setRegimes] = useState([]);
   const [regime, setRegime] = useState('');
   const [stats, setStats] = useState(null);
@@ -134,9 +134,10 @@ function LagAnalysis({ onAddLog }) {
           {loading && <CircularProgress size={22} />}
         </Box>
         {selected && !selected.ready && (
-          <Alert severity="warning" sx={{ mt: 2 }}>
+          <Alert severity="warning" sx={{ mt: 2 }}
+            action={onOpenData && <Button color="inherit" size="small" onClick={onOpenData}>Open Data</Button>}>
             The data for this regime is not stored yet ({selected.symbols_ready} of {selected.symbols_total} symbols).
-            Download it in the Data Download tab first.
+            Download it in the Data view of this tab first.
           </Alert>
         )}
         {error && (

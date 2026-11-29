@@ -124,7 +124,7 @@ function TrainingReport({ training, picks, onPicks, onBacktest }) {
   );
 }
 
-/** Step 2: rank the patterns of a study on months not seen, and train the model behind the percentages. */
+/** Step 3: rank the patterns of a study on months not seen, and train the model behind the percentages. */
 function Patterns({ onAddLog, onNavigate }) {
   const { options, lists, selected, select, reload, remove, chosen, choose, error, clearError } = usePipeline('analysis', 'training', 'strategy');
   const [studyId, setStudyId] = useState('');

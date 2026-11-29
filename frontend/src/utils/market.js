@@ -11,6 +11,7 @@ export const BOTTOM = 50;
 
 const REACTIONS = {
   lagged: 'Still follows the leader a minute after it moved: the delayed reaction the paper describes.',
+  slow: 'Answers the leader two or more minutes after it moved: the number is the minute of the strongest answer.',
   immediate: 'Moves with the leader in the same minute; nothing is left one minute later.',
   mixed: 'Correlated with the leader, but neither clearly at once nor clearly late.',
   none: 'No correlation above the noise floor in the measured minutes.',
@@ -21,8 +22,12 @@ function reaction(lag, leaders) {
   if (!lag) return null;
   const reads = Object.entries(lag.leaders).filter(([leader]) => !leaders || leaders.includes(leader));
   if (!reads.length) return null;
-  const late = reads.filter(([, read]) => read.kind === 'lagged').map(([leader]) => leader);
-  if (late.length) return { key: 'lagged', label: `Late · ${late.join(' & ')}`, help: REACTIONS.lagged };
+  const late = reads.filter(([, read]) => read.kind === 'lagged' || read.kind === 'slow');
+  if (late.length) {
+    const when = late.map(([leader, read]) => `${leader} +${read.kind === 'lagged' ? 1 : read.peak_lag} min`);
+    const slow = late.every(([, read]) => read.kind === 'slow');
+    return { key: 'lagged', label: `Late · ${when.join(' & ')}`, help: slow ? REACTIONS.slow : REACTIONS.lagged };
+  }
   if (reads.some(([, read]) => read.kind === 'immediate')) return { key: 'immediate', label: 'At once', help: REACTIONS.immediate };
   if (reads.every(([, read]) => read.kind === 'none')) return { key: 'none', label: 'No clear link', help: REACTIONS.none };
   return { key: 'mixed', label: 'Mixed', help: REACTIONS.mixed };

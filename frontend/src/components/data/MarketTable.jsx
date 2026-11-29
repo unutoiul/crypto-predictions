@@ -34,6 +34,9 @@ const LAG_FIELDS = [
   { field: 'lag1', label: '+1 min', help: (leader) => explain(
     `How closely this coin’s moves matched what ${leader} did one minute earlier.`,
     `This compares ${leader}’s move at 10:00 with the coin’s move at 10:01.`) },
+  { field: 'later', label: '+2 to 15 min', later: true, help: (leader) => explain(
+    `How much of this coin’s answer to ${leader} comes two to fifteen minutes later: the correlations of those fourteen minutes added up. The small number is the minute of the strongest answer.`,
+    `0.40 with “+6” under it: the coin keeps answering ${leader}’s moves for several minutes, most strongly six minutes later.`) },
 ];
 const numeric = { fontVariantNumeric: 'tabular-nums' };
 
@@ -51,12 +54,16 @@ function VolumeBar({ value, scale }) {
 /** One correlation of a coin with a leader, as a heat cell. */
 function LagCell({ row, leader, field, edges }) {
   const read = row.lag?.leaders[leader];
-  if (!read) return <TableCell align="right" sx={{ color: 'text.disabled' }}>–</TableCell>;
+  if (!read || read[field] === undefined) return <TableCell align="right" sx={{ color: 'text.disabled' }}>–</TableCell>;
+  const later = field === 'later';
   return (
     <TableCell align="right" sx={{ '&&': { p: '2px' } }}>
       <Tooltip arrow title={`${row.symbol} vs ${leader}: ${num(read.lag0)} in the same minute, ${num(read.lag1)} one `
-        + `minute later · ISI ${num(read.isi)}`}>
-        <Box tabIndex={0} sx={heatCellSx(heatCell(read[field], edges))}>{num(read[field])}</Box>
+        + `minute later, ${num(read.later)} over minutes 2 to ${(read.profile?.length || 16) - 1} (strongest at +${read.peak_lag} min: ${num(read.peak)}) · ISI ${num(read.isi)}`}>
+        <Box tabIndex={0} sx={heatCellSx(heatCell(read[field], edges))}>
+          {num(read[field])}
+          {later && <Box component="span" sx={{ display: 'block', fontSize: 10, opacity: 0.8, lineHeight: 1 }}>+{read.peak_lag} min</Box>}
+        </Box>
       </Tooltip>
     </TableCell>
   );
@@ -90,6 +97,9 @@ function MarketTable({ rows, tiers, leaders, scan, selected, onSelect }) {
   const [pageSize, setPageSize] = useState(25);
 
   const edges = useMemo(() => xcorrEdgesAbove(scan?.noise_floor), [scan]);
+  // a sum of fourteen correlations has a wider noise band than one
+  const laterEdges = useMemo(() => xcorrEdgesAbove(scan?.later_floor ?? scan?.noise_floor), [scan]);
+  const fields = scan && scan.max_lag ? LAG_FIELDS : LAG_FIELDS.filter((item) => !item.later);
   const volumeScale = useMemo(() => {
     const logs = rows.filter((row) => row.quote_volume_24h > 0).map((row) => Math.log10(row.quote_volume_24h));
     return { min: Math.min(...logs), max: Math.max(...logs) };
@@ -112,7 +122,7 @@ function MarketTable({ rows, tiers, leaders, scan, selected, onSelect }) {
     { key: 'change', label: '24h', align: 'right' },
     { key: 'volume', label: '24h volume', align: 'right' },
     { key: 'trades', label: '24h trades', align: 'right' },
-    ...leaders.flatMap((leader) => LAG_FIELDS.map(({ field, label, help }) => (
+    ...leaders.flatMap((leader) => fields.map(({ field, label, help }) => (
       { key: `${leader}:${field}`, group: leader, label, align: 'right', help: help(leader) }))),
     { label: 'Reaction', align: 'left' },
     { key: 'quiet', label: 'Quiet min', align: 'right' },
@@ -204,8 +214,8 @@ function MarketTable({ rows, tiers, leaders, scan, selected, onSelect }) {
                     <VolumeBar value={row.quote_volume_24h} scale={volumeScale} />
                   </TableCell>
                   <TableCell align="right" sx={numeric}>{intFmt(row.trades_24h)}</TableCell>
-                  {leaders.flatMap((leader) => LAG_FIELDS.map(({ field }) => (
-                    <LagCell key={`${leader}:${field}`} row={row} leader={leader} field={field} edges={edges} />)))}
+                  {leaders.flatMap((leader) => fields.map(({ field, later }) => (
+                    <LagCell key={`${leader}:${field}`} row={row} leader={leader} field={field} edges={later ? laterEdges : edges} />)))}
                   <TableCell><ReactionChip row={row} /></TableCell>
                   <TableCell align="right" sx={numeric}>{row.lag ? `${num(row.lag.quiet_pct, 0)}%` : '–'}</TableCell>
                 </TableRow>
@@ -235,7 +245,7 @@ function MarketTable({ rows, tiers, leaders, scan, selected, onSelect }) {
         {scan && (
           <> Correlations compare each coin&apos;s one-minute return with the leader&apos;s in the same minute and
           with the leader&apos;s one minute earlier (&ldquo;+1 min&rdquo;: the coin answers a minute later), over the {intFmt(scan.bars)} minutes
-          up to {utcDateTime(scan.as_of_ms)}.</>
+          up to {utcDateTime(scan.as_of_ms)}.{scan.max_lag ? ` "+2 to ${scan.max_lag} min" adds up the correlations two to ${scan.max_lag} minutes later; below ${num(scan.later_floor)} that sum is noise.` : ''}</>
         )}
       </Typography>
     </>

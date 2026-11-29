@@ -85,9 +85,11 @@ function Shell() {
     return () => window.removeEventListener('popstate', syncTab);
   }, []);
 
-  const openTab = (path) => {
-    if (path === currentTab.path) return;
-    window.history.pushState(null, '', path);
+  /** `target` is a tab's path, optionally with the view to open inside it: '/paper#data'. */
+  const openTab = (target) => {
+    const [path] = target.split('#');
+    if (target === currentTab.path) return;
+    window.history.pushState(null, '', target);
     setCurrentTab(getTabFromPath());
     document.getElementById(tabId(path))?.focus({ preventScroll: true });
     window.scrollTo(0, 0);

@@ -94,7 +94,7 @@ function ResearchDatasets({ onAddLog }) {
   return (
     <SectionCard
       title="Research Data Sets"
-      subtitle="One-minute bars for the market regimes of the BTC → altcoin paper, from the Binance public data archive (checksums verified). Needed for the Paper study tab."
+      subtitle="One-minute bars for the market regimes of the BTC → altcoin paper, from the Binance public data archive (checksums verified). The lag analysis, training and backtest of the paper study run on them."
       actions={(
         <>
           <Button variant="outlined" startIcon={<RefreshIcon />} onClick={load} disabled={loading}>
