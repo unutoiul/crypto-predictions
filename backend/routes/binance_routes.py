@@ -7,20 +7,15 @@ import requests
 from datetime import datetime
 import logging
 
+from crypto_compare.market import PEGGED_ASSETS
 from http_client import session as http
 from settings import BINANCE_API_BASE
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-# Not altcoins: stablecoins, fiat, wrapped / pegged assets.
-EXCLUDED_SYMBOLS = {
-    'USDC', 'BUSD', 'TUSD', 'USDP', 'DAI', 'FDUSD', 'USD1', 'USDD', 'GUSD', 'USDJ', 'UST', 'USTC', 'USDS',
-    'FRAX', 'LUSD', 'SUSD', 'CUSD', 'EURC', 'EURT', 'EUR', 'GBP', 'AUD', 'BRL', 'BIDR', 'IDRT',
-    'WBTC', 'WETH', 'BTCB', 'WBNB', 'STETH', 'CBETH', 'RETH',
-    'BFUSD', 'PAXG', 'XAUT',
-    'RLUSD', 'RWUSD', 'PYUSD', 'USDE', 'XUSD', 'AEUR', 'U',
-}
+# Not altcoins: stablecoins, fiat, wrapped / pegged assets (one list, shared with the market screen).
+EXCLUDED_SYMBOLS = PEGGED_ASSETS
 
 
 @router.get("/pairs")

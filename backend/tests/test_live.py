@@ -11,7 +11,7 @@ from crypto_compare.ml_model import BinaryModel
 from crypto_compare.preprocessing import build_features
 from crypto_compare.utils import MS_PER_MINUTE, read_json
 
-from conftest import TEST_OVERRIDES
+from conftest import TEST_OVERRIDES, fetcher, now_after
 
 
 @pytest.fixture(scope="module")
@@ -20,30 +20,6 @@ def trained(store, tmp_path_factory):
     root = tmp_path_factory.mktemp("live")
     bt.run_experiment(cfg, ["test"], run_id="live", out_root=root, store=store, write_report=False)
     return root
-
-
-def fetcher(frames, *, missing=(), drop_last_for=(), in_progress=False):
-    """Fake Binance: the last ``limit`` synthetic bars; optionally one extra bar that has not closed yet."""
-    def fetch(pair, limit):
-        sym = pair[:-4]
-        if sym in missing:
-            return None
-        rows = frames[sym].tail(limit).to_dicts()
-        if sym in drop_last_for:
-            rows = rows[:-1]
-        out = [[r["open_time"], r["open"], r["high"], r["low"], r["close"], r["volume"],
-                r["open_time"] + MS_PER_MINUTE - 1, r["quote_volume"], r["trades"], 0, 0, 0] for r in rows]
-        if in_progress:
-            last = out[-1]
-            out.append([last[0] + MS_PER_MINUTE, last[4], last[4], last[4], last[4] * 2, 1.0,
-                        last[0] + 2 * MS_PER_MINUTE - 1, 1.0, 1, 0, 0, 0])
-        return out
-
-    return fetch
-
-
-def now_after(frames):
-    return int(frames["BTC"]["open_time"][-1]) + MS_PER_MINUTE + 5_000   # five seconds into the next minute
 
 
 def test_signals_match_the_models_applied_by_hand(trained, frames):
@@ -77,13 +53,13 @@ def test_the_bar_still_in_progress_is_ignored(trained, frames):
         assert a["p_entry"] == pytest.approx(b["p_entry"]) and a["price"] == b["price"]
 
 
-def test_unavailable_and_stale_coins_are_reported_not_fatal(trained, frames):
+def test_coins_without_recent_bars_are_left_out_and_stale_ones_flagged(trained, frames):
     models_dir, _, _ = runs.latest_models_dir(root=trained)
     out = live.live_signals(models_dir, fetch=fetcher(frames, missing={"SYNC"}, drop_last_for={"LAGB"}),
                             now_ms=now_after(frames))
     status = {s["symbol"]: s["status"] for s in out["signals"]}
-    assert status == {"LAGA": "ok", "LAGB": "stale", "SYNC": "unavailable"}
-    assert "no recent bars" in next(s for s in out["signals"] if s["symbol"] == "SYNC")["note"]
+    assert status == {"LAGA": "ok", "LAGB": "stale"}     # SYNC has no bars on Binance, so it is not listed at all
+    assert "error" not in out
 
 
 def test_missing_leader_or_failing_fetch_gives_an_error_message(trained, frames, tmp_path):

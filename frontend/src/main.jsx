@@ -1,14 +1,13 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import Highcharts from 'highcharts'
-import HighchartsAccessibility from 'highcharts/modules/accessibility'
+import { setupCharts } from './theme/charts'
 import App from './App.jsx'
+import AuthGate from './components/common/AuthGate'
 
-// Keyboard navigation and screen-reader descriptions for every chart in the app.
-if (typeof HighchartsAccessibility === 'function') {
-  HighchartsAccessibility(Highcharts)
-}
+setupCharts()
 
 ReactDOM.createRoot(document.getElementById('root')).render(
-  <App />
+  <AuthGate>
+    <App />
+  </AuthGate>
 )

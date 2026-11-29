@@ -14,6 +14,7 @@ out-of-sample window starts, and an embargo separates the two windows.
 """
 from __future__ import annotations
 
+import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -52,6 +53,7 @@ from .utils import (
     parse_date,
     read_json,
     reports_dir,
+    sha256_bytes,
     utc_now,
     write_json,
 )
@@ -61,10 +63,47 @@ DISCLAIMER = (
     "Hypothetical backtest results. They do not include every real-world friction, are not "
     "trading advice, and past patterns may not persist."
 )
+# Share of a window's minutes every symbol must have on file. Minutes that are missing are
+# forward-filled into a flat price, so a hole would quietly turn into "no movement, no trades".
+MIN_COVERAGE = 0.95
+# Settings that do not change the numbers stored in a regime's checkpoints: each control has
+# its own checkpoint, the other two blocks are not used by a regime run.
+_FINGERPRINT_SKIP = ("controls", "paper_reference", "walk_forward")
 
 
 def _noop_progress(_fraction: float, _phase: str, _detail: str) -> None:
     return None
+
+
+def require_coverage(panel: Panel, what: str) -> None:
+    """Refuse to backtest a window in which a symbol has too few of its minutes stored."""
+    thin = {sym: q["coverage"] for sym, q in panel.quality.get("symbols", {}).items()
+            if q["coverage"] < MIN_COVERAGE}
+    if thin:
+        detail = ", ".join(f"{sym} has {share:.0%}" for sym, share in thin.items())
+        raise DataError(f"incomplete data for {what}: {detail} of the minutes; download the missing days first")
+
+
+def config_fingerprint(cfg: dict) -> str:
+    """Hash of the engine version and of every setting that changes a regime's results."""
+    relevant = {k: v for k, v in cfg.items() if k not in _FINGERPRINT_SKIP}
+    relevant["model"] = {k: v for k, v in cfg["model"].items() if k != "workers"}
+    payload = json.dumps({"engine": __version__, "config": relevant}, sort_keys=True, default=str)
+    return sha256_bytes(payload.encode("utf-8"))
+
+
+def _claim_checkpoints(checkpoint_dir: Path, cfg: dict) -> None:
+    """Resuming is only safe with the settings that produced the checkpoints: verify, then record them."""
+    marker = checkpoint_dir / "settings.json"
+    fingerprint = config_fingerprint(cfg)
+    existing = [p for p in checkpoint_dir.glob("*.json") if p.name != marker.name] if checkpoint_dir.exists() else []
+    if existing:
+        stored = read_json(marker).get("fingerprint") if marker.exists() else None
+        if stored != fingerprint:
+            raise ValueError(
+                f"run '{checkpoint_dir.parent.name}' already holds results computed with different settings "
+                "or another engine version; use a new run id, or delete that run, so the two are not mixed")
+    write_json(marker, {"fingerprint": fingerprint, "engine_version": __version__})
 
 
 # --------------------------------------------------------------------------- fold definition
@@ -531,6 +570,7 @@ def run_regime(
     name = regime["name"]
     is_start, oos_start, end = split_dates(regime, int(cfg["split"]["oos_days"]))
     panel = load_panel(all_symbols(cfg), is_start, end, store=store)
+    require_coverage(panel, f"regime {name}")
     masks = build_masks(panel.ts, date_to_ms(is_start), date_to_ms(oos_start), date_to_ms(end) + MS_PER_DAY, cfg)
     controls = [c for c in cfg.get("controls") or []]
     units = 1.0 + 0.45 * len(controls)  # a control is cheaper than the baseline
@@ -737,6 +777,7 @@ def run_experiment(
     run_id = run_id or new_run_id("-".join(regime_names))
     run_dir = (out_root or reports_dir()) / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
+    _claim_checkpoints(run_dir / "checkpoints", cfg)
     started = time.perf_counter()
     results: dict[str, Any] = {
         "run_id": run_id, "mode": "regimes", "engine_version": __version__,
@@ -779,6 +820,7 @@ def run_walk_forward(
     wf = cfg["walk_forward"]
     train, test, step = int(wf["train_days"]), int(wf["test_days"]), int(wf["step_days"])
     panel = load_panel(all_symbols(cfg), start_d, end_d, store=store)
+    require_coverage(panel, f"{start_d} to {end_d}")
     end_ms = date_to_ms(end_d) + MS_PER_DAY
 
     windows = []
@@ -889,6 +931,7 @@ def simulate_single(cfg: dict, regime: dict, symbol: str, entry: float, hold: fl
         raise ValueError(f"unknown execution scenario '{execution}'")
     is_start, oos_start, end = split_dates(regime, int(cfg["split"]["oos_days"]))
     panel = load_panel([cfg["leader"], symbol], is_start, end, store=store)
+    require_coverage(panel, f"regime {regime['name']}")
     masks = build_masks(panel.ts, date_to_ms(is_start), date_to_ms(oos_start), date_to_ms(end) + MS_PER_DAY, cfg)
     runner = FoldRunner(panel, cfg, masks, "baseline", [symbol])
     runner.fit()

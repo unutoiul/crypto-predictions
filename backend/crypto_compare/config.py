@@ -80,6 +80,15 @@ def validate_config(cfg: dict) -> dict:
     if len(names) != len(set(names)):
         raise ValueError("exit rule names must be unique")
 
+    wf = cfg["walk_forward"]
+    for key in ("train_days", "test_days", "step_days"):
+        wf[key] = int(wf[key])
+        if wf[key] < 1:
+            raise ValueError(f"walk_forward.{key} must be at least 1")
+    if wf["step_days"] < wf["test_days"]:
+        raise ValueError("walk_forward.step_days must not be smaller than test_days: "
+                         "overlapping test periods would be counted twice in the stitched result")
+
     for name, regime in cfg.get("regimes", {}).items():
         start, end = parse_date(regime["start"]), parse_date(regime["end"])
         if end <= start:

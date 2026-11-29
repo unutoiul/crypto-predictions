@@ -1,125 +1,57 @@
 import { useState, useEffect } from 'react';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
+import { ThemeProvider } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
 import { Box, Container, AppBar, Toolbar, Typography, Tabs, Tab, Tooltip } from '@mui/material';
-import Dashboard from './components/Dashboard';
-import TrainingMonitor from './components/TrainingMonitor';
-import PairsMonitor from './components/PairsMonitor';
-import LagAnalysis from './components/LagAnalysis';
-import ActivityLogPanel from './components/ActivityLogPanel';
-import researchApi from './services/research';
-
-// Create light theme with Material-UI design principles
-const lightTheme = createTheme({
-  palette: {
-    mode: 'light',
-    primary: {
-      main: '#2e7d32', // Green for UP (MUI Green 800)
-    },
-    secondary: {
-      main: '#d32f2f', // Red for DOWN (MUI Red 700)
-    },
-    background: {
-      default: '#fafafa',
-      paper: '#ffffff',
-    },
-    warning: {
-      main: '#ed6c02', // Orange for caution (MUI Orange)
-    },
-    success: {
-      main: '#2e7d32',
-    },
-    error: {
-      main: '#d32f2f',
-    },
-    info: {
-      main: '#0288d1',
-    },
-  },
-  typography: {
-    fontFamily: '"Roboto", "Helvetica", "Arial", sans-serif',
-    h4: {
-      fontWeight: 600,
-      color: '#212121',
-    },
-    h6: {
-      fontWeight: 600,
-      color: '#424242',
-    },
-    body1: {
-      color: '#616161',
-    },
-    body2: {
-      color: '#757575',
-    },
-  },
-  components: {
-    MuiCard: {
-      styleOverrides: {
-        root: {
-          backgroundImage: 'none',
-          boxShadow: '0px 2px 4px rgba(0,0,0,0.1)',
-          borderRadius: 8,
-        },
-      },
-    },
-    MuiAppBar: {
-      styleOverrides: {
-        root: {
-          boxShadow: '0px 1px 3px rgba(0,0,0,0.12)',
-        },
-      },
-    },
-  },
-});
+import SensorsIcon from '@mui/icons-material/Sensors';
+import DownloadIcon from '@mui/icons-material/Download';
+import QueryStatsIcon from '@mui/icons-material/QueryStats';
+import ModelTrainingIcon from '@mui/icons-material/ModelTraining';
+import ShowChartIcon from '@mui/icons-material/ShowChart';
+import { theme } from './theme/theme';
+import LiveDashboard from './pages/LiveDashboard';
+import DataDownload from './pages/DataDownload';
+import LagAnalysis from './pages/LagAnalysis';
+import TrainingBacktest from './pages/TrainingBacktest';
+import ActivityLogPanel from './components/common/ActivityLogPanel';
+import api from './services/api';
 
 // One tab per stage of the workflow: watch, get data, analyse, train and test.
-const tabPaths = ['/', '/download', '/analysis', '/training'];
+const TABS = [
+  { path: '/', label: 'Live Dashboard', Icon: SensorsIcon },
+  { path: '/download', label: 'Data Download', Icon: DownloadIcon },
+  { path: '/analysis', label: 'Lag Analysis', Icon: QueryStatsIcon },
+  { path: '/training', label: 'Training & Backtest', Icon: ModelTrainingIcon },
+];
 const HEALTH_INTERVAL_MS = 10000;
 
-const normalizePath = (path) => {
-  if (path.length > 1 && path.endsWith('/')) {
-    return path.slice(0, -1);
-  }
-  return path;
-};
+const normalizePath = (path) => (path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path);
 
 const getTabIndexFromPath = () => {
-  const path = normalizePath(window.location.pathname);
-  const index = tabPaths.indexOf(path);
+  const index = TABS.findIndex((tab) => tab.path === normalizePath(window.location.pathname));
   return index >= 0 ? index : 0;
 };
 
 const updateTabPath = (index, replace = false) => {
-  const path = tabPaths[index] || tabPaths[0];
-  if (replace) {
-    window.history.replaceState(null, '', path);
-  } else {
-    window.history.pushState(null, '', path);
-  }
+  const { path } = TABS[index] || TABS[0];
+  window.history[replace ? 'replaceState' : 'pushState'](null, '', path);
 };
 
-function App() {
+/** Connection indicator: polls the backend's health endpoint. */
+function useBackendHealth() {
   const [connected, setConnected] = useState(false);
   const [health, setHealth] = useState(null);
-  const [currentTab, setCurrentTab] = useState(() => getTabIndexFromPath());
-  const [activityLogs, setActivityLogs] = useState([]);
-  const [logOpen, setLogOpen] = useState(false);
 
-  // Connection indicator: poll the backend's health endpoint.
   useEffect(() => {
     let cancelled = false;
     const check = async () => {
       try {
-        const data = await researchApi.health();
+        const data = await api.health();
         if (!cancelled) {
           setConnected(true);
           setHealth(data);
         }
       } catch (error) {
-        if (!cancelled) {
-          setConnected(false);
-        }
+        if (!cancelled) setConnected(false);
       }
     };
     check();
@@ -130,12 +62,35 @@ function App() {
     };
   }, []);
 
+  return { connected, health };
+}
+
+function ConnectionStatus({ connected, health }) {
+  const title = connected
+    ? `Backend ${api.baseUrl} · engine ${health?.engine_version || ''}${health?.active_jobs ? ` · ${health.active_jobs} job(s) running` : ''}`
+    : `Backend not reachable at ${api.baseUrl}`;
+  return (
+    <Tooltip arrow title={title}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+        <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: connected ? 'success.main' : 'error.main' }} />
+        <Typography variant="body2" color="text.secondary">
+          {connected ? 'Connected' : 'Disconnected'}
+        </Typography>
+      </Box>
+    </Tooltip>
+  );
+}
+
+function App() {
+  const { connected, health } = useBackendHealth();
+  const [currentTab, setCurrentTab] = useState(() => getTabIndexFromPath());
+  const [activityLogs, setActivityLogs] = useState([]);
+  const [logOpen, setLogOpen] = useState(false);
+
   useEffect(() => {
-    const handlePopState = () => {
-      setCurrentTab(getTabIndexFromPath());
-    };
+    const handlePopState = () => setCurrentTab(getTabIndexFromPath());
     window.addEventListener('popstate', handlePopState);
-    if (normalizePath(window.location.pathname) !== tabPaths[currentTab]) {
+    if (normalizePath(window.location.pathname) !== TABS[currentTab].path) {
       updateTabPath(currentTab, true);
     }
     return () => window.removeEventListener('popstate', handlePopState);
@@ -146,79 +101,36 @@ function App() {
     setCurrentTab(index);
   };
 
-  const handleTabChange = (event, newValue) => {
-    openTab(newValue);
-  };
-
   const addLog = (message, type = 'info') => {
     const timestamp = new Date().toLocaleTimeString();
-    setActivityLogs(prev => [...prev, { timestamp, message, type }]);
+    setActivityLogs((prev) => [...prev, { timestamp, message, type }]);
   };
 
   return (
-    <ThemeProvider theme={lightTheme}>
+    <ThemeProvider theme={theme}>
       <CssBaseline />
-      <Box sx={{ flexGrow: 1, minHeight: '100vh' }}>
-        {/* AppBar */}
-        <AppBar position="static" elevation={0} sx={{ bgcolor: 'background.paper' }}>
-          <Toolbar>
+      <Box sx={{ minHeight: '100vh' }}>
+        <AppBar position="static" elevation={0} color="inherit">
+          <Toolbar sx={{ gap: 1.5 }}>
+            <ShowChartIcon color="primary" />
             <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
-              🚀 Crypto Correlation System
+              Crypto Correlation System
             </Typography>
-            <Tooltip
-              arrow
-              title={connected
-                ? `Backend ${researchApi.baseUrl} · engine ${health?.engine_version || ''}${health?.active_jobs ? ` · ${health.active_jobs} job(s) running` : ''}`
-                : `Backend not reachable at ${researchApi.baseUrl}`}
-            >
-              <Box
-                sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 1.5,
-                }}
-              >
-                <Box
-                  sx={{
-                    width: 10,
-                    height: 10,
-                    borderRadius: '50%',
-                    bgcolor: connected ? 'primary.main' : 'error.main',
-                  }}
-                />
-                <Typography variant="body2" color="text.secondary">
-                  {connected ? 'Connected' : 'Disconnected'}
-                </Typography>
-              </Box>
-            </Tooltip>
+            <ConnectionStatus connected={connected} health={health} />
           </Toolbar>
-
-          {/* Navigation Tabs */}
-          <Tabs
-            value={currentTab}
-            onChange={handleTabChange}
-            variant="scrollable"
-            scrollButtons="auto"
-            sx={{
-              bgcolor: 'background.default',
-              '& .MuiTabs-indicator': {
-                bgcolor: 'primary.main',
-              },
-            }}
-          >
-            <Tab label="📊 Live Dashboard" />
-            <Tab label="📥 Data Download" />
-            <Tab label="🔬 Lag Analysis" />
-            <Tab label="🎓 Training & Backtest" />
+          <Tabs value={currentTab} onChange={(event, index) => openTab(index)} variant="scrollable" scrollButtons="auto"
+            sx={{ bgcolor: 'background.default' }}>
+            {TABS.map(({ path, label, Icon }) => (
+              <Tab key={path} label={label} icon={<Icon fontSize="small" />} iconPosition="start" sx={{ minHeight: 48 }} />
+            ))}
           </Tabs>
         </AppBar>
 
-        {/* Main Content */}
-        <Container maxWidth={false} sx={{ py: 4, px: { xs: 2, md: 6, xl: 16 } }}>
-          {currentTab === 0 && <Dashboard connected={connected} onOpenTraining={() => openTab(3)} />}
-          {currentTab === 1 && <PairsMonitor onAddLog={addLog} />}
+        <Container maxWidth="xl" sx={{ py: 4 }}>
+          {currentTab === 0 && <LiveDashboard connected={connected} onOpenTraining={() => openTab(3)} />}
+          {currentTab === 1 && <DataDownload onAddLog={addLog} />}
           {currentTab === 2 && <LagAnalysis onAddLog={addLog} />}
-          {currentTab === 3 && <TrainingMonitor onAddLog={addLog} />}
+          {currentTab === 3 && <TrainingBacktest onAddLog={addLog} />}
         </Container>
         <ActivityLogPanel
           logs={activityLogs}

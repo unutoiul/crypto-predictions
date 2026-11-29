@@ -1,0 +1,11 @@
+venv
+.venv
+.env
+data
+models
+reports
+**/__pycache__
+.pytest_cache
+.railwayignore
+.dockerignore
+Dockerfile

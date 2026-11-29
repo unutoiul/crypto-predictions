@@ -56,10 +56,14 @@ def test_open_trade_at_the_end_is_counted():
     assert pnl.tolist() == pytest.approx([0.03]) and duration.tolist() == [2]
 
 
-def test_portfolio_returns_are_the_equal_weight_average():
-    a = sim_from(np.log([1.1, 1.0]), [1, 1], [1, 0], [0, 1])
-    b = sim_from(np.log([0.9, 1.2]), [1, 1], [1, 0], [0, 1])
-    assert mt.portfolio_returns([a, b]).tolist() == pytest.approx([0.0, 0.1])
+def test_portfolio_starts_equal_weight_and_is_never_rebalanced():
+    a = sim_from(np.log([1.1, 1.0]), [1, 1], [1, 0], [0, 1])     # +10%, then flat
+    b = sim_from(np.log([0.9, 1.2]), [1, 1], [1, 0], [0, 1])     # -10%, then +20%
+    port = mt.portfolio_returns([a, b])
+    # value: 1.00 -> (1.10 + 0.90) / 2 = 1.00 -> (1.10 + 1.08) / 2 = 1.09
+    assert port.tolist() == pytest.approx([0.0, 0.09])
+    # so its total return is the mean of the coins' total returns, the quantity of Eq. (11)
+    assert np.prod(1 + port) - 1 == pytest.approx(np.mean([a.total_return, b.total_return]))
     assert len(mt.portfolio_returns([])) == 0
 
 

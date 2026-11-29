@@ -84,6 +84,30 @@ def write_store(store: Path, frames: dict[str, pl.DataFrame]) -> None:
         dl._write_month(store / pair, pair, "2024-01", [df])
 
 
+def fetcher(frames, *, missing=(), drop_last_for=(), in_progress=False):
+    """Fake Binance: the last ``limit`` synthetic bars; optionally one extra bar that has not closed yet."""
+    def fetch(pair, limit):
+        sym = pair[:-4]
+        if sym in missing:
+            return None
+        rows = frames[sym].tail(limit).to_dicts()
+        if sym in drop_last_for:
+            rows = rows[:-1]
+        out = [[r["open_time"], r["open"], r["high"], r["low"], r["close"], r["volume"],
+                r["open_time"] + MS_PER_MINUTE - 1, r["quote_volume"], r["trades"], 0, 0, 0] for r in rows]
+        if in_progress:
+            last = out[-1]
+            out.append([last[0] + MS_PER_MINUTE, last[4], last[4], last[4], last[4] * 2, 1.0,
+                        last[0] + 2 * MS_PER_MINUTE - 1, 1.0, 1, 0, 0, 0])
+        return out
+
+    return fetch
+
+
+def now_after(frames):
+    return int(frames["BTC"]["open_time"][-1]) + MS_PER_MINUTE + 5_000   # five seconds into the next minute
+
+
 @pytest.fixture(scope="session")
 def frames() -> dict[str, pl.DataFrame]:
     return make_frames()

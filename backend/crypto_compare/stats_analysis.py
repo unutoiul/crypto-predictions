@@ -49,6 +49,23 @@ def immediate_sensitivity(xcorr: dict[int, float], lags: int = 5) -> float:
     return float(xcorr[0] - np.mean([xcorr[-i] for i in range(1, lags + 1)]))
 
 
+def reaction_kind(xcorr: dict[int, float], floor: float = 0.02) -> str:
+    """How an alt reacts to the leader, read off its cross-correlations.
+
+    ``lagged``     still correlated one minute later: above ``floor`` and at least 70% of the same-minute value
+    ``immediate``  clearly correlated in the same minute, with almost nothing left one minute later
+    ``mixed``      anything else
+
+    ``floor`` is the smallest correlation worth believing; raise it for short samples.
+    """
+    same, later = xcorr[0], xcorr[-1]
+    if later > floor and later >= 0.7 * same:
+        return "lagged"
+    if same > 0.3 and later < 0.25 * same:
+        return "immediate"
+    return "mixed"
+
+
 # --------------------------------------------------------------------------- Granger causality
 def _ols_ssr(design: np.ndarray, target: np.ndarray) -> float:
     beta, *_ = np.linalg.lstsq(design, target, rcond=None)
@@ -214,21 +231,18 @@ def analyze(
 
         lagged = float(np.mean([xc[-i] for i in range(1, max_lag + 1)]))
         g = out["granger"][sym]["leader_to_alt"]
-        if xc[-1] >= xc[0] and xc[-1] > 0.02:
-            kind, text = "lagged", (
-                f"{sym} follows {leader} with a delay: correlation {xc[-1]:.3f} one minute later "
-                f"vs {xc[0]:.3f} in the same minute")
-        elif xc[-1] >= 0.7 * xc[0] and xc[-1] > 0.02:
-            kind, text = "lagged", (
-                f"{sym} keeps reacting to {leader} a minute later: correlation {xc[0]:.3f} in the same "
-                f"minute and still {xc[-1]:.3f} one minute later")
-        elif xc[0] > 0.3 and xc[-1] < 0.25 * xc[0]:
-            kind, text = "immediate", (
-                f"{sym} moves with {leader} in the same minute (correlation {xc[0]:.3f}); "
-                f"almost nothing is left one minute later ({xc[-1]:.3f})")
+        kind = reaction_kind(xc)
+        if kind == "lagged" and xc[-1] >= xc[0]:
+            text = (f"{sym} follows {leader} with a delay: correlation {xc[-1]:.3f} one minute later "
+                    f"vs {xc[0]:.3f} in the same minute")
+        elif kind == "lagged":
+            text = (f"{sym} keeps reacting to {leader} a minute later: correlation {xc[0]:.3f} in the same "
+                    f"minute and still {xc[-1]:.3f} one minute later")
+        elif kind == "immediate":
+            text = (f"{sym} moves with {leader} in the same minute (correlation {xc[0]:.3f}); "
+                    f"almost nothing is left one minute later ({xc[-1]:.3f})")
         else:
-            kind, text = "mixed", (
-                f"{sym}: same-minute correlation {xc[0]:.3f}, one minute later {xc[-1]:.3f}")
+            text = f"{sym}: same-minute correlation {xc[0]:.3f}, one minute later {xc[-1]:.3f}"
         out["findings"].append({
             "symbol": sym, "kind": kind, "description": text, "isi": out["isi"][sym],
             "lag0": xc[0], "lag1": xc[-1], "lagged_mean": lagged, "granger_f": g["f"], "granger_p": g["p"],

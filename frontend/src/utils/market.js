@@ -1,0 +1,81 @@
+/** Reading the market screen: liquidity tiers, reactions to the leaders, filters and sorting. */
+
+export const TIERS = {
+  high: { label: 'High', range: 'the 10 most traded coins' },
+  mid: { label: 'Mid', range: 'ranks 11 to 50' },
+  low: { label: 'Low', range: 'rank 51 and below' },
+};
+
+/** The paper picked its small caps from the 50 least traded coins. */
+export const BOTTOM = 50;
+
+const REACTIONS = {
+  lagged: 'Still follows the leader a minute after it moved: the delayed reaction the paper describes.',
+  immediate: 'Moves with the leader in the same minute; nothing is left one minute later.',
+  mixed: 'Correlated with the leader, but neither clearly at once nor clearly late.',
+  none: 'No correlation above the noise floor in the measured minutes.',
+};
+
+/** One verdict per coin from its read-out against each leader. */
+function reaction(lag) {
+  if (!lag) return null;
+  const reads = Object.entries(lag.leaders);
+  const late = reads.filter(([, read]) => read.kind === 'lagged').map(([leader]) => leader);
+  if (late.length) return { key: 'lagged', label: `Late · ${late.join(' & ')}`, help: REACTIONS.lagged };
+  if (reads.some(([, read]) => read.kind === 'immediate')) return { key: 'immediate', label: 'At once', help: REACTIONS.immediate };
+  if (reads.every(([, read]) => read.kind === 'none')) return { key: 'none', label: 'No clear link', help: REACTIONS.none };
+  return { key: 'mixed', label: 'Mixed', help: REACTIONS.mixed };
+}
+
+/** The ranked coins, each joined with its lead-lag read-out when the scan has one. */
+export function marketRows(universe, scan) {
+  return (universe?.coins || []).map((coin) => {
+    const lag = scan?.results?.[coin.symbol];
+    return { ...coin, lag, reaction: reaction(lag), skipped: scan?.skipped?.[coin.symbol] };
+  });
+}
+
+export const isLate = (row) => row.reaction?.key === 'lagged';
+
+/** `tier` is all, high, mid, low, or bottom (the least traded coins). */
+export function filterRows(rows, { tier, lateOnly, query }) {
+  const text = query.trim().toUpperCase();
+  return rows.filter((row) =>
+    (tier === 'all' || (tier === 'bottom' ? row.rank > rows.length - BOTTOM : row.tier === tier))
+    && (!lateOnly || isLate(row))
+    && (!text || row.symbol.includes(text)));
+}
+
+const PLAIN = {
+  rank: (row) => row.rank,
+  symbol: (row) => row.symbol,
+  change: (row) => row.change_pct_24h,
+  volume: (row) => row.quote_volume_24h,
+  trades: (row) => row.trades_24h,
+  quiet: (row) => row.lag?.quiet_pct,
+};
+
+/** Sort keys are a column name, or `LEADER:field` for a lead-lag column. */
+function sortValue(row, key) {
+  const [leader, field] = key.split(':');
+  return field ? row.lag?.leaders[leader]?.[field] : PLAIN[key](row);
+}
+
+/** Coins that have not been measured go last in either direction. */
+export function sortRows(rows, { key, direction }) {
+  const sign = direction === 'asc' ? 1 : -1;
+  const missing = (value) => value === undefined || value === null;
+  return [...rows].sort((a, b) => {
+    const x = sortValue(a, key);
+    const y = sortValue(b, key);
+    if (missing(x) || missing(y)) return missing(x) - missing(y);
+    return sign * (typeof x === 'string' ? x.localeCompare(y) : x - y);
+  });
+}
+
+export function median(values) {
+  const sorted = values.filter((value) => Number.isFinite(value)).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}

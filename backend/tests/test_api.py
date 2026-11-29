@@ -1,6 +1,7 @@
 """HTTP API: the FastAPI app driven through its test client against the synthetic store."""
 from __future__ import annotations
 
+import threading
 import time
 
 import numpy as np
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 from crypto_compare import data_loader as dl
 from crypto_compare.utils import MS_PER_MINUTE
 
-from conftest import SYMBOLS
+from conftest import SYMBOLS, fetcher
 
 
 @pytest.fixture()
@@ -206,7 +207,7 @@ def test_live_signals_from_saved_models(client, frames, monkeypatch):
     out = client.get("/api/research/signals/live").json()
     assert out["run_id"] == "live-run" and out["regime"] == "test" and out["leader"] == "BTC"
     by_symbol = {s["symbol"]: s for s in out["signals"]}
-    assert by_symbol["SYNC"]["status"] == "unavailable"
+    assert "SYNC" not in by_symbol                        # no recent bars: left out of the read-out
     laga = by_symbol["LAGA"]
     assert laga["status"] == "ok" and 0 <= laga["p_entry"] <= 1 and laga["action"] in ("enter", "hold", "stay_out")
     btc_close = frames["BTC"]["close"].to_numpy()
@@ -253,3 +254,81 @@ def test_data_list_correlations_and_safe_delete(client, workspace):
     assert keep.exists()
     ok = client.delete("/api/data/delete/ALT-USDT_1m_2026-02-11_to_2026-02-11.csv")
     assert ok.status_code == 200 and client.get("/api/data/list").json()["count"] == 1
+
+
+# ----------------------------------------------------------------------------- market screen
+def test_market_universe_and_scan_job(client, frames, monkeypatch):
+    from routes import market_routes
+
+    now = int(time.time() * 1000)
+
+    def tick(symbol, trades):
+        return {"symbol": symbol, "lastPrice": "2", "priceChangePercent": "1", "quoteVolume": "1000",
+                "count": trades, "closeTime": now}
+
+    monkeypatch.setattr(market_routes, "_tickers", lambda: [
+        tick("BTCUSDT", 900), tick("LAGAUSDT", 50), tick("SYNCUSDT", 700), tick("USDCUSDT", 800), tick("TSLABUSDT", 60)])
+    monkeypatch.setattr(market_routes, "_tokenised_assets", lambda: frozenset({"TSLAB"}))
+    monkeypatch.setattr(market_routes, "_recent_klines", fetcher(frames))
+
+    universe = client.get("/api/market/universe").json()
+    assert [c["symbol"] for c in universe["coins"]] == ["SYNC", "LAGA"] and universe["leaders"][0]["symbol"] == "BTC"
+    assert universe["left_out"] == {"not_trading": 0, "pegged": 1, "tokenised": 1}
+
+    resp = client.post("/api/market/scan")
+    assert resp.status_code == 202 and resp.json()["kind"] == "scan"
+    job = wait_for(client, resp.json()["id"])
+    assert job["status"] == "completed", job
+    result = job["result"]
+    assert result["leaders"] == ["BTC"] and result["bars"] == 1000          # no ETH in the synthetic market
+    assert result["results"]["LAGA"]["leaders"]["BTC"]["kind"] == "lagged"
+    assert result["results"]["SYNC"]["leaders"]["BTC"]["kind"] == "immediate"
+    assert any("1 of 2 coins still follow BTC one minute later" in line["message"] for line in job["logs"])
+    assert client.get("/api/research/jobs", params={"kind": "scan"}).json()["jobs"][0]["id"] == job["id"]
+
+    # a second request while a scan is running joins it instead of querying Binance twice
+    release = threading.Event()
+    real = fetcher(frames)
+    monkeypatch.setattr(market_routes, "_recent_klines", lambda pair, limit: release.wait(30) and real(pair, limit))
+    first, second = client.post("/api/market/scan").json(), client.post("/api/market/scan").json()
+    release.set()
+    assert first["id"] == second["id"] and wait_for(client, first["id"])["status"] == "completed"
+
+    def down():
+        raise ConnectionError("network down")
+
+    monkeypatch.setattr(market_routes, "_tickers", down)
+    unreachable = client.get("/api/market/universe")
+    assert unreachable.status_code == 502 and "network down" in unreachable.json()["detail"]
+    failed = wait_for(client, client.post("/api/market/scan").json()["id"])
+    assert failed["status"] == "failed" and "network down" in failed["error"]
+
+
+def test_tokenised_assets_are_read_from_the_exchange_info_and_cached(monkeypatch):
+    from routes import market_routes
+
+    class Reply:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"symbols": [
+                {"baseAsset": "TSLAB", "permissionSets": [["SPOT", market_routes.TOKENISED_GROUP]]},
+                {"baseAsset": "QKC", "permissionSets": [["SPOT", "TRD_GRP_015"]]},
+                {"baseAsset": "OLD"},
+            ]}
+
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        if len(calls) > 1:
+            raise ConnectionError("network down")
+        return Reply()
+
+    monkeypatch.setattr(market_routes, "_tokenised", {"at": 0.0, "assets": frozenset()})
+    monkeypatch.setattr(market_routes.http, "get", get)
+    assert market_routes._tokenised_assets() == {"TSLAB"}
+    assert market_routes._tokenised_assets() == {"TSLAB"} and len(calls) == 1       # answered from the cache
+    market_routes._tokenised["at"] = 0.0                                             # the cache has expired ...
+    assert market_routes._tokenised_assets() == {"TSLAB"} and len(calls) == 2       # ... and Binance is down

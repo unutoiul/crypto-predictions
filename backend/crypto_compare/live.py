@@ -44,7 +44,7 @@ def fetch_recent_klines(pair: str, limit: int) -> list[list[Any]] | None:
     raise RuntimeError(f"Binance request failed: {last_error}")
 
 
-def _closed(klines: list[list[Any]], now_ms: int) -> dict[int, tuple[float, float]]:
+def closed_bars(klines: list[list[Any]], now_ms: int) -> dict[int, tuple[float, float]]:
     """``{open_time: (close, trades)}`` for bars that have finished."""
     return {int(k[0]): (float(k[4]), float(k[8])) for k in klines if int(k[6]) < now_ms}
 
@@ -63,9 +63,9 @@ def live_signals(models_dir: Path, *, fetch: Fetcher | None = None,
 
     symbols = [leader] + list(payloads)
     with ThreadPoolExecutor(max_workers=min(8, len(symbols))) as pool:
-        raw = dict(zip(symbols, pool.map(lambda s: _safe_fetch(fetch, pair_symbol(s, quote), limit), symbols)))
+        raw = dict(zip(symbols, pool.map(lambda s: safe_fetch(fetch, pair_symbol(s, quote), limit), symbols)))
 
-    lead_bars = _closed(raw[leader] or [], now_ms)
+    lead_bars = closed_bars(raw[leader] or [], now_ms)
     out: dict[str, Any] = {"leader": leader, "now_ms": now_ms, "signals": [], "as_of_ms": None,
                            "leader_price": None, "leader_return": None}
     if len(lead_bars) < 3:
@@ -77,16 +77,14 @@ def live_signals(models_dir: Path, *, fetch: Fetcher | None = None,
     out["leader_return"] = float(np.log(lead_bars[lead_ts[-1]][0] / lead_bars[lead_ts[-2]][0]))
 
     for sym, payload in payloads.items():
+        bars = closed_bars(raw[sym] or [], now_ms)
+        common = [t for t in lead_ts if t in bars]
+        if raw[sym] is None or len(common) < LOOKBACK[payload["feature_set"]] + 1:
+            continue  # no recent bars on Binance (not trading, or the fetch failed): left out of the read-out
         item: dict[str, Any] = {
             "symbol": sym, "regime": payload.get("regime"), "status": "ok",
             "entry_threshold": payload["entry_threshold"], "hold_threshold": payload["hold_threshold"],
         }
-        bars = _closed(raw[sym] or [], now_ms)
-        common = [t for t in lead_ts if t in bars]
-        if raw[sym] is None or len(common) < LOOKBACK[payload["feature_set"]] + 1:
-            item.update(status="unavailable", note=f"{sym}/{quote} has no recent bars on Binance")
-            out["signals"].append(item)
-            continue
         if common[-1] != lead_ts[-1]:
             item.update(status="stale", note="the latest bar is missing for this coin")
         # One placeholder bar is appended so the last feature row describes the minute starting now.
@@ -115,7 +113,7 @@ def live_signals(models_dir: Path, *, fetch: Fetcher | None = None,
     return out
 
 
-def _safe_fetch(fetch: Fetcher, pair: str, limit: int) -> list[list[Any]] | None:
+def safe_fetch(fetch: Fetcher, pair: str, limit: int) -> list[list[Any]] | None:
     try:
         return fetch(pair, limit)
     except Exception:

@@ -15,9 +15,10 @@ strategy        lag-strategy simulation, execution models, exit variants
 metrics         performance metrics, Deflated Sharpe Ratio, PBO (CSCV)
 backtest        in-sample threshold search, out-of-sample tests, controls, walk-forward
 report          HTML / CSV reports
+market          live market screen: liquidity tiers, reaction of every coin to the leaders
 cli             command line interface (``python -m crypto_compare``)
 
 Nothing in this package is trading advice. All results are hypothetical.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"

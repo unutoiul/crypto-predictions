@@ -94,10 +94,17 @@ def summarize(sim: SimResult, periods_per_year: float = MINUTES_PER_YEAR) -> dic
 
 
 def portfolio_returns(sims: list[SimResult]) -> np.ndarray:
-    """Per-bar simple return of an equal-weight portfolio rebalanced every bar."""
+    """Per-bar simple return of a portfolio that starts with equal weights and is never rebalanced.
+
+    Its value is the mean of the coins' equity curves, so its total return is the mean of the
+    coins' total returns: the quantity Eq. (11) maximises and every report quotes. (Rebalancing
+    back to equal weights every bar would need free trades each minute and ends elsewhere.)
+    """
     if not sims:
         return np.zeros(0)
-    return np.mean([np.expm1(s.lr) for s in sims], axis=0)
+    equity = np.mean([np.exp(np.cumsum(s.lr)) for s in sims], axis=0)
+    previous = np.concatenate([[1.0], equity[:-1]])
+    return equity / previous - 1.0
 
 
 # --------------------------------------------------------------------------- Deflated Sharpe Ratio

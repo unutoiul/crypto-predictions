@@ -13,8 +13,9 @@ import settings  # must come first: loads .env before the route modules read the
 from fastapi import FastAPI, Response, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 
+import auth
 from crypto_compare import __version__ as ENGINE_VERSION
-from routes import binance_routes, data_routes, research_routes, training_routes
+from routes import binance_routes, data_routes, market_routes, research_routes, training_routes
 
 # Configure logging
 logging.basicConfig(level=getattr(logging, settings.LOG_LEVEL, logging.INFO),
@@ -38,6 +39,11 @@ app = FastAPI(
     redoc_url="/redoc"
 )
 
+# Login (only enforced when APP_PASSWORD is set). Added before CORS so that CORS wraps it
+# and the browser can read the 401 responses.
+auth.check_configuration()
+app.middleware("http")(auth.require_login)
+
 # CORS middleware
 app.add_middleware(
     CORSMiddleware,
@@ -48,7 +54,9 @@ app.add_middleware(
 )
 
 # Include routers
+app.include_router(auth.router, prefix="/api/auth", tags=["Auth"])
 app.include_router(binance_routes.router, prefix="/api", tags=["Binance"])
+app.include_router(market_routes.router, prefix="/api/market", tags=["Market"])
 app.include_router(training_routes.router, prefix="/api/training", tags=["Training"])
 app.include_router(data_routes.router, prefix="/api/data", tags=["Data"])
 app.include_router(research_routes.router, prefix="/api/research", tags=["Research"])
@@ -65,6 +73,7 @@ async def root():
         "endpoints": {
             "health": "/api/health",
             "binance": "/api/pairs, /api/pairs/high-volume, /api/pairs/{symbol}, /api/chart/{symbol}",
+            "market": "/api/market/universe, /api/market/scan",
             "data": "/api/data/download, /api/data/list, /api/data/correlations, /api/data/delete",
             "research": "/api/research/regimes, /api/research/download, /api/research/analyze, "
                         "/api/research/backtest, /api/research/jobs, /api/research/runs, "

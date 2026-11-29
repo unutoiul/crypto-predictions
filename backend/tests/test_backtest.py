@@ -10,7 +10,7 @@ import pytest
 
 from crypto_compare import backtest as bt
 from crypto_compare import data_loader as dl
-from crypto_compare.config import custom_regime, get_regime, load_config
+from crypto_compare.config import custom_regime, deep_merge, get_regime, load_config
 from crypto_compare.utils import MS_PER_DAY, MS_PER_MINUTE, date_to_ms
 
 from conftest import END, START, SYMBOLS, TEST_OVERRIDES, make_frames, write_store
@@ -171,6 +171,9 @@ def test_equity_curves_end_at_the_reported_returns(experiment):
         assert eq["series"][sym]["lag"][-1] == pytest.approx(coin["lag"]["total_return"] * 100, abs=0.01)
         assert eq["series"][sym]["bh"][-1] == pytest.approx(coin["bh"]["total_return"] * 100, abs=0.01)
     assert eq["portfolio"]["lag"][-1] == pytest.approx(base["portfolio"]["lag"]["total_return"] * 100, abs=0.01)
+    # ... and the portfolio is the headline number: the mean of the small caps' returns (Eq. 11)
+    assert base["portfolio"]["lag"]["total_return"] == pytest.approx(base["mean_oos_return"])
+    assert base["portfolio"]["bh"]["total_return"] == pytest.approx(base["mean_bh_return"])
 
 
 def test_assessment_and_paper_reference(experiment):
@@ -301,6 +304,10 @@ def test_walk_forward(store, tmp_path, cfg):
     assert all(f["realistic"]["scenario"] == "next_open_spread" for f in wf["folds"])
     assert wf["coins"]["LAGA"]["realistic"]["bars"] == 4 * 1440
     assert len(wf["equity"]["portfolio"]["realistic"]) == len(wf["equity"]["ts"])
+    # the stitched portfolio curve ends at the headline numbers
+    assert wf["portfolio"]["lag"]["total_return"] == pytest.approx(wf["mean_oos_return"])
+    assert wf["equity"]["portfolio"]["lag"][-1] == pytest.approx(wf["mean_oos_return"] * 100, abs=0.01)
+    assert wf["equity"]["portfolio"]["realistic"][-1] == pytest.approx(wf["mean_realistic_return"] * 100, abs=0.01)
     assert wf["assessment"]["status"] in ("survives", "paper_only") and len(wf["assessment"]["points"]) >= 3
     assert wf["positive_folds_realistic"] <= 4
     assert (tmp_path / "wf" / "report.html").exists() and (tmp_path / "wf" / "folds.csv").exists()
@@ -323,6 +330,36 @@ def test_missing_data_gives_a_clear_error(tmp_path, cfg):
         bt.run_experiment(cfg, [], out_root=tmp_path, store=tmp_path)
     with pytest.raises(KeyError):
         bt.run_experiment(cfg, ["nope"], out_root=tmp_path, store=tmp_path)
+
+
+def test_a_window_with_missing_days_is_refused(tmp_path, frames, cfg):
+    """A hole in one coin's data would be forward-filled into a flat price; the run must stop instead."""
+    holed = dict(frames)
+    holed["LAGA"] = frames["LAGA"].filter(pl.col("open_time") < date_to_ms("2024-01-03"))   # 2 of the 6 days
+    write_store(tmp_path / "store", holed)
+    with pytest.raises(dl.DataError, match="incomplete data for regime test: LAGA has 33%"):
+        bt.run_regime(cfg, get_regime(cfg, "test"), store=tmp_path / "store")
+    with pytest.raises(dl.DataError, match="incomplete data"):
+        bt.run_walk_forward(cfg, START, END, out_root=tmp_path, store=tmp_path / "store")
+
+
+def test_resuming_a_run_with_other_settings_is_refused(experiment, store):
+    """Checkpoints hold numbers computed with one configuration; they must not be served for another."""
+    dearer = load_config(overrides={**TEST_OVERRIDES, "fee_rate": 0.001})
+    with pytest.raises(ValueError, match="different settings"):
+        bt.run_experiment(dearer, ["test"], run_id="exp", out_root=experiment["out_root"], store=store,
+                          write_report=False)
+    # which controls are requested and how many models train at once do not change any stored number
+    fewer = load_config(overrides=deep_merge(TEST_OVERRIDES, {"controls": [], "model": {"workers": 1}}))
+    assert bt.config_fingerprint(fewer) == bt.config_fingerprint(experiment["cfg"])
+    assert bt.config_fingerprint(dearer) != bt.config_fingerprint(experiment["cfg"])
+
+
+def test_walk_forward_settings_are_validated():
+    with pytest.raises(ValueError, match="step_days must not be smaller than test_days"):
+        load_config(overrides={"walk_forward": {"train_days": 21, "test_days": 7, "step_days": 3}})
+    with pytest.raises(ValueError, match="train_days must be at least 1"):
+        load_config(overrides={"walk_forward": {"train_days": 0}})
 
 
 def test_walk_forward_assessment_statuses(cfg):
