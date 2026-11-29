@@ -16,7 +16,8 @@ import polars as pl
 import pytest
 
 from crypto_compare import data_loader as dl
-from crypto_compare.pipeline import analysis, bars as pbars, builder, events as pev, live, stats, store, training
+from crypto_compare.pipeline import (analysis, bars as pbars, builder, events as pev, live, preview, stats, store,
+                                     training)
 from crypto_compare.utils import MS_PER_DAY, MS_PER_MINUTE, date_to_ms
 
 START, END = "2024-01-01", "2024-02-29"
@@ -456,6 +457,49 @@ def test_training_needs_a_study_and_enough_history(minute_store, tmp_path):
             analysis.clean_settings(bad, SETTINGS)
 
 
+# --------------------------------------------------------------------------- before a study: what a threshold gives
+def test_the_preview_counts_what_the_study_and_training_go_on_to_find(minute_store, market, trained):
+    seen = preview.impacts(analysis.clean_settings(PERIOD, SETTINGS), SETTINGS, data_store=minute_store)
+    grid = seen["grid"]
+    assert grid[0] == 1.0 and grid[-1] == 10.0 and grid[15] == 2.5 and seen["coins"] == len(COINS)
+    assert seen["test_months"] == trained["training"]["data"]["test_months"]
+    assert seen["rules"] == {"min_train_cases": training.MIN_TRAIN_CASES, "min_days": stats.MIN_DAYS}
+    at = grid.index(SETTINGS["threshold"])
+    for tf in TFS:
+        info, study = seen["timeframes"][tf], trained["study"]["timeframes"][tf]
+        # the same impacts, whatever threshold the study is then run with
+        assert info["impacts"][at] == study["impacts"]["up"] + study["impacts"]["down"]
+        assert info["impacts"][grid.index(4.0)] == pev.find(market.bars[tf], "BTC", 4.0).impact_bars
+        assert info["bars"] == study["usable_bars"] and info["typical_move"] == pytest.approx(study["leader_typical_move"])
+        assert all(a >= b for a, b in zip(info["impacts"], info["impacts"][1:]))     # stricter never gives more
+        # training scores every coin at the impacts of the months that had a model: the same count, from Bitcoin alone
+        assert info["scored_cases"][at] == pytest.approx(trained["training"]["timeframes"][tf]["scored"], rel=0.02)
+        assert 0 < info["scored_days"][at] <= DAYS - SETTINGS["min_train_days"]
+        assert info["scored_cases"][-1] <= info["scored_cases"][at] and info["scored_days"][-1] <= info["scored_days"][at]
+    # 15-minute bars give too few early cases for the first test month, so fewer are scored than there are
+    quarter = seen["timeframes"]["15m"]
+    assert quarter["scored_cases"][at] < len(COINS) * quarter["impacts"][at] * 0.6
+
+    # four days: the 15-minute bars do not cover the warm-up, and no month can be tested
+    short = preview.impacts(analysis.clean_settings({**PERIOD, "end": "2024-01-04"}, SETTINGS), SETTINGS,
+                            data_store=minute_store)
+    assert short["timeframes"]["15m"] == {"too_short": True, "bars": 384, "bars_needed": pev.WARMUP + analysis.MIN_EVENT_BARS}
+    assert short["test_months"] == 0 and short["timeframes"]["5m"]["impacts"][at] > 0
+    assert not any(short["timeframes"]["5m"]["scored_cases"])
+
+
+def test_the_preview_is_served_before_any_study_exists(client):
+    asked = {"coins": ",".join(COINS), "start": START, "end": END}
+    seen = client.get("/api/pipeline/impacts", params={**asked, "timeframes": "5m"})
+    assert seen.status_code == 200 and list(seen.json()["timeframes"]) == ["5m"]
+    assert len(seen.json()["timeframes"]["5m"]["impacts"]) == len(seen.json()["grid"]) == 91
+    assert list(client.get("/api/pipeline/impacts", params=asked).json()["timeframes"]) == TFS      # the usual ones
+    assert client.get("/api/pipeline/impacts", params={**asked, "coins": "BTC"}).status_code == 400
+    assert client.get("/api/pipeline/impacts", params={**asked, "timeframes": "2h"}).status_code == 400
+    nothing = client.get("/api/pipeline/impacts", params={**asked, "start": "2030-01-01", "end": "2030-02-01"})
+    assert nothing.status_code == 409 and "BTC" in nothing.json()["detail"]
+
+
 # --------------------------------------------------------------------------- the strategy builder
 W = (0.5, 0.25, 0.25)
 
@@ -869,3 +913,15 @@ def test_pipeline_api_from_study_to_live_signals(client):
     for path in ("analyses", "trainings", "strategies"):
         assert client.get(f"/api/pipeline/{path}/..%2F..%2Fsecrets").status_code == 404
         assert client.delete(f"/api/pipeline/{path}/not-an-id").status_code == 404
+
+    # stored price history can be deleted coin by coin, and nothing outside the store
+    stored = {row["symbol"]: row for row in client.get("/api/pipeline/options").json()["stored"]}
+    assert stored["NOISE"]["size_mb"] > 0 and stored["NOISE"]["months"] == 2
+    for bad in (["../binance_spot_1m"], ["BTC/.."], ["a b"]):
+        assert client.post("/api/pipeline/stored/delete", json={"symbols": bad}).status_code == 400
+    assert client.post("/api/pipeline/stored/delete", json={"symbols": []}).status_code == 422
+    out = client.post("/api/pipeline/stored/delete", json={"symbols": ["noise", "SYNC", "GHOST"]}).json()
+    assert [(item["symbol"], item["months"]) for item in out["removed"]] == [("NOISE", 2), ("SYNC", 2), ("GHOST", 0)]
+    assert out["freed_mb"] > 0
+    left = {row["symbol"] for row in client.get("/api/pipeline/options").json()["stored"]}
+    assert left == set(SYMBOLS) - {"NOISE", "SYNC"}

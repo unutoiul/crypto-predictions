@@ -7,7 +7,7 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import { usePipeline, usePipelineDocument } from '../hooks/usePipeline';
 import { intFmt, num, pct } from '../utils/format';
-import { coinsText, idTime } from '../utils/pipeline';
+import { coinsText, idTime, times } from '../utils/pipeline';
 import JobProgress from '../components/common/JobProgress';
 import Loading from '../components/common/Loading';
 import PageHeader from '../components/common/PageHeader';
@@ -30,6 +30,7 @@ const COLUMNS = [
   { label: 'Study', align: 'left', render: (row) => idTime(row.analysis_id) || row.analysis_id },
   { label: 'Coins', align: 'left', render: coinsCell },
   { label: 'Period', align: 'left', render: (row) => `${row.start} → ${row.end}` },
+  { label: 'Impact from', render: (row) => times(row.threshold) },
   { label: 'Cost', render: (row) => pct(row.cost_bps / 1e4, 2, false) },
   { label: 'Model skill', render: (row) => skillRange(row.auc) },
   { label: 'Patterns that paid', render: (row) => `${row.edges} of ${row.patterns}` },
@@ -181,7 +182,7 @@ function Patterns({ onAddLog, onNavigate }) {
               <Select labelId="training-study" label="Study" value={study?.id || ''} onChange={(e) => setStudyId(e.target.value)}>
                 {studies.map((item) => (
                   <MenuItem key={item.id} value={item.id}>
-                    {idTime(item.id)} · {coinsText(item.coins, 2)} · {item.start} → {item.end}
+                    {idTime(item.id)} · {coinsText(item.coins, 2)} · impacts from {times(item.threshold)} · {item.start} → {item.end}
                   </MenuItem>
                 ))}
               </Select>

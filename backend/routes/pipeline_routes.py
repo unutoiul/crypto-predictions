@@ -18,7 +18,7 @@ from crypto_compare import data_loader
 from crypto_compare.config import load_config
 from crypto_compare.desk import feeds
 from crypto_compare.jobs import JobHandle
-from crypto_compare.pipeline import analysis, builder, live, store, training
+from crypto_compare.pipeline import analysis, builder, live, preview, store, training
 from crypto_compare.pipeline.bars import TIMEFRAMES, Bars
 from crypto_compare.pipeline.events import HORIZONS, REF_HORIZON, feature_labels, pattern_labels
 from crypto_compare.pipeline.stats import rules
@@ -99,13 +99,33 @@ def get_options():
     """Defaults of the pipeline, the patterns it knows, and the coins whose one-minute bars are stored."""
     defaults = _defaults()
     stored = [{"symbol": row["symbol"], "first": row["first"][:10], "last": row["last"][:10], "bars": row["bars"],
-               "months": len(row["months"])} for row in data_loader.inventory()]
+               "months": len(row["months"]), "size_mb": round(data_loader.stored_size(row["symbol"]) / 1e6, 1)}
+              for row in data_loader.inventory()]
     return {
         "defaults": {key: defaults[key] for key in ("leader", "coins", "history_days", "timeframes", "threshold",
                                                     "delay_minutes", "cost_bps", "min_train_days", "test_days", "ladder")},
         "timeframes": list(TIMEFRAMES), "horizons": list(HORIZONS), "ref_horizon": REF_HORIZON,
         "patterns": pattern_labels(), "features": feature_labels(), "rules": rules(), "stored": stored,
     }
+
+
+class DeleteStoredRequest(BaseModel):
+    symbols: list[str] = Field(..., min_length=1, max_length=500)
+
+
+@router.post("/stored/delete")
+def delete_stored(req: DeleteStoredRequest):
+    """Remove the stored one-minute bars of the given coins. Saved studies, trainings and strategies stay."""
+    if jobs.active("download") or any(jobs.active(kind) for kind in JOB_KINDS.values()):
+        raise HTTPException(status_code=409, detail="a download, study, training or backtest is running; "
+                                                    "delete when it has finished")
+    try:
+        removed = [data_loader.delete_symbol(symbol) for symbol in dict.fromkeys(req.symbols)]
+    except data_loader.DataError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    gone = [item for item in removed if item["months"]]
+    logger.info(f"deleted stored bars of {', '.join(item['symbol'] for item in gone) or 'nothing'}")
+    return {"removed": removed, "freed_mb": round(sum(item["bytes"] for item in removed) / 1e6, 1)}
 
 
 @router.get("/listings")
@@ -136,6 +156,27 @@ def get_coverage(coins: str = Query(..., description="Comma-separated base asset
     found = data_loader.coverage(symbols, first, last)
     return {"coverage": found, "ready": all(c["coverage"] >= 0.98 for c in found.values()),
             "missing": [s for s, c in found.items() if c["coverage"] < 0.98]}
+
+
+@router.get("/impacts")
+def get_impacts(coins: str = Query(..., description="Comma-separated base assets, without the leader"),
+                start: str = Query(...), end: str = Query(...),
+                timeframes: str | None = Query(None, description="Comma-separated; the usual ones when left out")):
+    """What every impact threshold would give for this choice, before a study is run.
+
+    Per timeframe: the impacts on the leader's stored bars, the cases training would score on
+    its test months and the days they fall on. Only the leader's bars are read.
+    """
+    defaults = _defaults()
+    raw: dict[str, Any] = {"coins": [s for s in coins.split(",") if s.strip()], "start": start, "end": end}
+    if timeframes:
+        raw["timeframes"] = [tf.strip() for tf in timeframes.split(",")]
+    try:
+        return preview.impacts(analysis.clean_settings(raw, defaults), defaults)
+    except data_loader.DataError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 # --------------------------------------------------------------------------- step 1: the study

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Autocomplete, Box, Button, Chip, CircularProgress, TableCell, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Autocomplete, Box, Button, Checkbox, Chip, CircularProgress, TableCell, TableRow, TextField, Typography } from '@mui/material';
+import DeleteIcon from '@mui/icons-material/Delete';
 import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import api from '../../services/api';
@@ -41,7 +42,27 @@ function PipelineData({ onAddLog }) {
   const [jobId, setJobId] = useState(null);
   const [error, setError] = useState('');
   const [listings, setListings] = useState({});
+  const [doomed, setDoomed] = useState([]);          // stored coins ticked for deletion
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const log = (message, type = 'info') => onAddLog && onAddLog(message, type);
+
+  const deleteStored = async () => {
+    setDeleting(true);
+    setError('');
+    try {
+      const out = await api.pipelineDeleteStored(doomed);
+      const gone = out.removed.filter((item) => item.months > 0).map((item) => item.symbol);
+      log(`Deleted the stored bars of ${gone.join(', ') || 'nothing'} (${out.freed_mb} MB freed)`, 'success');
+      setDoomed([]);
+      setConfirming(false);
+      refreshOptions();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   useEffect(() => {
     findActiveJob('download').then((id) => id && setJobId(id));
@@ -90,6 +111,9 @@ function PipelineData({ onAddLog }) {
   }, [span, missingListings.join(',')]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!options) return <SectionCard title={TITLE}><Loading /></SectionCard>;
+  const sizeOf = (symbol) => options.stored.find((row) => row.symbol === symbol)?.size_mb || 0;
+  const totalMb = options.stored.reduce((total, row) => total + (row.size_mb || 0), 0);
+  const doomedMb = doomed.reduce((total, symbol) => total + sizeOf(symbol), 0);
 
   const end = isoDay(Date.now() - DAY_MS);
   const isMax = span === MAX;
@@ -194,19 +218,51 @@ function PipelineData({ onAddLog }) {
       {error && <Alert severity="error" sx={{ mt: 2 }} onClose={() => setError('')}>{error}</Alert>}
       <JobProgress job={job} />
 
-      <Typography variant="subtitle2" sx={{ mt: 3 }}>What is stored</Typography>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mt: 3 }}>
+        <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>What is stored</Typography>
+        {options.stored.length > 0 && (
+          <Typography variant="body2" color="text.secondary">
+            {options.stored.length} coins · {totalMb >= 1000 ? `${(totalMb / 1000).toFixed(1)} GB` : `${Math.round(totalMb)} MB`} on disk
+          </Typography>
+        )}
+        <Button size="small" color="error" startIcon={<DeleteIcon />} disabled={doomed.length === 0 || busy || deleting}
+          onClick={() => setConfirming(true)}>
+          Delete {doomed.length ? `${doomed.length} ` : ''}selected
+        </Button>
+      </Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
         Every coin that has one-minute bars stored, including those the paper study downloaded. The Analysis tab
-        can study any of them.
+        can study any of them. Tick coins to delete their bars.
       </Typography>
+      {confirming && doomed.length > 0 && (
+        <Alert severity="warning" sx={{ mb: 1.5 }}
+          action={(
+            <>
+              <Button color="inherit" size="small" onClick={deleteStored} disabled={deleting}
+                startIcon={deleting ? <CircularProgress size={14} color="inherit" /> : <DeleteIcon />}>Delete</Button>
+              <Button color="inherit" size="small" onClick={() => setConfirming(false)} disabled={deleting}>Keep</Button>
+            </>
+          )}>
+          Delete the stored one-minute bars of {doomed.join(', ')} ({doomedMb >= 1000 ? `${(doomedMb / 1000).toFixed(1)} GB` : `${Math.round(doomedMb)} MB`})?
+          {doomed.includes(leader) && ` Without ${leader}, no study can run until it is downloaded again.`}
+          {' '}Saved studies, trainings and strategies stay; a new study, training or backtest of these coins needs
+          them downloaded again.
+        </Alert>
+      )}
       {options.stored.length === 0 ? (
         <Typography variant="body2" color="text.secondary">Nothing is stored yet.</Typography>
       ) : (
-        <DataTable columns={[{ label: 'Coin', align: 'left' }, ranked.length > 0 && { label: 'Liquidity today', align: 'left' },
-          { label: 'From', align: 'left' }, { label: 'To', align: 'left' }, 'Months', 'One-minute bars']}
-          maxHeight={300}>
+        <DataTable columns={[{ label: '', align: 'left' }, { label: 'Coin', align: 'left' },
+          ranked.length > 0 && { label: 'Liquidity today', align: 'left' },
+          { label: 'From', align: 'left' }, { label: 'To', align: 'left' }, 'Months', 'One-minute bars', 'On disk']}
+          maxHeight={360}>
           {options.stored.map((row) => (
-            <TableRow key={row.symbol} hover>
+            <TableRow key={row.symbol} hover selected={doomed.includes(row.symbol)} sx={{ cursor: 'pointer' }}
+              onClick={() => { setConfirming(false); setDoomed((current) => (current.includes(row.symbol)
+                ? current.filter((s) => s !== row.symbol) : [...current, row.symbol])); }}>
+              <TableCell padding="checkbox">
+                <Checkbox size="small" checked={doomed.includes(row.symbol)} inputProps={{ 'aria-label': `Select ${row.symbol} for deletion` }} />
+              </TableCell>
               <TableCell>{row.symbol}{row.symbol === leader ? ' (leader)' : ''}</TableCell>
               {ranked.length > 0 && (
                 <TableCell>
@@ -217,6 +273,7 @@ function PipelineData({ onAddLog }) {
               <TableCell>{row.last}</TableCell>
               <TableCell align="right">{row.months}</TableCell>
               <TableCell align="right">{intFmt(row.bars)}</TableCell>
+              <TableCell align="right">{row.size_mb === undefined ? '–' : `${row.size_mb} MB`}</TableCell>
             </TableRow>
           ))}
         </DataTable>

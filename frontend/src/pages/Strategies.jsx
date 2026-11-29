@@ -8,7 +8,7 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import { usePipeline, usePipelineDocument } from '../hooks/usePipeline';
 import { CHART_COLORS, VALUE_FORMATS, groupedBarOptions } from '../theme/charts';
 import { intFmt, num, pct } from '../utils/format';
-import { coinsText, idTime, patternId, splitPatternId } from '../utils/pipeline';
+import { coinsText, idTime, patternId, splitPatternId, times } from '../utils/pipeline';
 import Chart from '../components/common/Chart';
 import DataTable from '../components/common/DataTable';
 import JobProgress from '../components/common/JobProgress';
@@ -230,7 +230,7 @@ function Strategies({ onAddLog, onNavigate }) {
                 <Select labelId="strategy-training" label="Training" value={trainingId} onChange={(e) => setTrainingChoice(e.target.value)}>
                   {trainings.map((item) => (
                     <MenuItem key={item.id} value={item.id}>
-                      {idTime(item.id)} · {coinsText(item.coins, 2)} · {item.edges} of {item.patterns} patterns paid
+                      {idTime(item.id)} · {coinsText(item.coins, 2)} · impacts from {times(item.threshold)} · {item.edges} of {item.patterns} patterns paid
                     </MenuItem>
                   ))}
                 </Select>

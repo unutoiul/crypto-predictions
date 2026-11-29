@@ -5,7 +5,7 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import DeleteIcon from '@mui/icons-material/Delete';
 import api from '../../services/api';
 import { useJob, findActiveJob } from '../../hooks/useJob';
-import { JOB_KIND, SIDE, coinsText, idTime } from '../../utils/pipeline';
+import { JOB_KIND, SIDE, coinsText, idTime, times } from '../../utils/pipeline';
 import DataTable from '../common/DataTable';
 
 /** BUY or SELL in the colour used for it everywhere. */
@@ -53,7 +53,8 @@ const STEPS = [
 function trailText(key, item) {
   if (key === 'live') return item ? 'signals of this strategy' : 'needs a strategy';
   if (!item) return 'none yet';
-  if (key === 'analysis') return `${item.coins?.length ?? 0} coins · ${item.start} → ${item.end}`;
+  // the impact threshold is fixed by the study and used unchanged by every step after it
+  if (key === 'analysis') return `${item.coins?.length ?? 0} coins · impacts from ${times(item.threshold)} · ${item.start} → ${item.end}`;
   if (key === 'training') return `${item.patterns} patterns tested · ${item.edges} with an edge`;
   return `${item.name ? `${item.name} · ` : ''}${item.built} of ${item.patterns} built · ${item.edges} with an edge`;
 }

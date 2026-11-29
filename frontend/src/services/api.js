@@ -146,6 +146,11 @@ export const api = {
     const params = new URLSearchParams({ coins: coins.join(','), start, end });
     return request(`/api/pipeline/coverage?${params}`);
   },
+  pipelineImpacts: (coins, start, end, timeframes) => {
+    const params = new URLSearchParams({ coins: coins.join(','), start, end, timeframes: timeframes.join(',') });
+    return request(`/api/pipeline/impacts?${params}`);
+  },
+  pipelineDeleteStored: (symbols) => post('/api/pipeline/stored/delete', { symbols }),
   pipelineListings: (coins) => request(`/api/pipeline/listings?${new URLSearchParams({ coins: coins.join(',') })}`),
   pipelineList: (kind) => request(`/api/pipeline/${PIPELINE_PATH[kind]}`).then((data) => data[PIPELINE_PATH[kind]] || []),
   pipelineGet: (kind, id) => request(`/api/pipeline/${PIPELINE_PATH[kind]}/${encodeURIComponent(id)}`),

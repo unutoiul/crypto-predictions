@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import io
 import os
+import re
+import shutil
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -613,6 +615,32 @@ def load_panel(
 
 
 # --------------------------------------------------------------------------- inventory
+SYMBOL_PATTERN = re.compile(r"^[A-Z0-9]{1,20}$")
+
+
+def stored_size(symbol: str, *, store: Path | None = None) -> int:
+    """Bytes on disk of one symbol's stored bars (0 when nothing is stored)."""
+    sym_dir = (store or store_dir()) / pair_symbol(symbol)
+    return sum(f.stat().st_size for f in sym_dir.glob("*") if f.is_file()) if sym_dir.is_dir() else 0
+
+
+def delete_symbol(symbol: str, *, store: Path | None = None) -> dict:
+    """Remove every stored bar of ``symbol``. Returns what was removed; ``months`` is 0 when nothing was stored."""
+    base = base_asset(symbol)
+    if not SYMBOL_PATTERN.match(base):
+        raise DataError(f"not a coin symbol: {symbol!r}")
+    root = (store or store_dir()).resolve()
+    sym_dir = (root / pair_symbol(base)).resolve()
+    if sym_dir.parent != root:                      # never anything outside the store
+        raise DataError(f"not a coin symbol: {symbol!r}")
+    if not sym_dir.is_dir():
+        return {"symbol": base, "months": 0, "bytes": 0}
+    months = len(list(sym_dir.glob("*.parquet")))
+    size = stored_size(base, store=store)
+    shutil.rmtree(sym_dir)
+    return {"symbol": base, "months": months, "bytes": size}
+
+
 def inventory(*, store: Path | None = None) -> list[dict]:
     """One row per stored symbol (bars, date range, trade count), computed with DuckDB."""
     root = store or store_dir()

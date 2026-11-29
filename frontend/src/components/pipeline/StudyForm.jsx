@@ -9,10 +9,10 @@ import api from '../../services/api';
 import { intFmt } from '../../utils/format';
 import { TF_NAME } from '../../utils/pipeline';
 import DataTable from '../common/DataTable';
+import ImpactThreshold from './ImpactThreshold';
 
 const DAY_MS = 86400000;
 const PRESETS = [{ label: '6 months', days: 182 }, { label: '1 year', days: 365 }, { label: '2 years', days: 730 }];
-const THRESHOLDS = [2, 2.5, 3, 4];
 const MEMORY_WARN_GB = 3;
 const ONE_MINUTE_MAX_DAYS = 366;   // the backend refuses longer 1-minute studies
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -165,32 +165,17 @@ function StudyForm({ options, busy, onRun, onOpenDownload }) {
         period simply joins the study from its first day.
       </Typography>
 
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 3, mb: 2 }}>
-        <Box>
-          <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 0.5 }}>Timeframes</Typography>
-          <ToggleButtonGroup size="small" value={timeframes} aria-label="Timeframes"
-            onChange={(event, value) => value.length && setTimeframes(options.timeframes.filter((tf) => value.includes(tf)))}>
-            {options.timeframes.map((tf) => (
-              <ToggleButton key={tf} value={tf} sx={{ minWidth: 56, textTransform: 'none' }} aria-label={`${TF_NAME[tf]} bars`}>{tf}</ToggleButton>
-            ))}
-          </ToggleButtonGroup>
-        </Box>
-        <Box>
-          <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 0.5 }}>
-            A Bitcoin bar is an impact from
-          </Typography>
-          <ToggleButtonGroup size="small" exclusive value={threshold} aria-label="Impact threshold"
-            onChange={(event, value) => value && setThreshold(value)}>
-            {THRESHOLDS.map((value) => (
-              <ToggleButton key={value} value={value} sx={{ minWidth: 56, textTransform: 'none' }}>{value}×</ToggleButton>
-            ))}
-          </ToggleButtonGroup>
-        </Box>
-        <Typography variant="body2" color="text.secondary" sx={{ flex: '1 1 260px' }}>
-          {threshold}× means Bitcoin moved at least {threshold} times its usual amount for a bar of that length.
-          A higher number gives fewer, larger impacts.
-        </Typography>
+      <Box sx={{ mb: 3 }}>
+        <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 0.5 }}>Timeframes</Typography>
+        <ToggleButtonGroup size="small" value={timeframes} aria-label="Timeframes"
+          onChange={(event, value) => value.length && setTimeframes(options.timeframes.filter((tf) => value.includes(tf)))}>
+          {options.timeframes.map((tf) => (
+            <ToggleButton key={tf} value={tf} sx={{ minWidth: 56, textTransform: 'none' }} aria-label={`${TF_NAME[tf]} bars`}>{tf}</ToggleButton>
+          ))}
+        </ToggleButtonGroup>
       </Box>
+      <ImpactThreshold value={threshold} onChange={setThreshold} leader={leader} coins={coins} start={start} end={end}
+        timeframes={timeframes} ready={validDates && !oneMinuteTooLong} />
 
       {coins.length === 0 && <Alert severity="info" sx={{ mb: 2 }}>Tick at least one coin to study.</Alert>}
       {!validDates && <Alert severity="warning" sx={{ mb: 2 }}>The period must end after it starts.</Alert>}
