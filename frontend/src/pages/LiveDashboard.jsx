@@ -8,7 +8,7 @@ import api from '../services/api';
 import { useLiveSignals } from '../hooks/useLiveSignals';
 import { usePipeline, usePipelineDocument } from '../hooks/usePipeline';
 import { intFmt, pct, utcDateTime } from '../utils/format';
-import { TF_MINUTES, idTime } from '../utils/pipeline';
+import { TF_MINUTES, entryText, idTime } from '../utils/pipeline';
 import Loading from '../components/common/Loading';
 import PageHeader from '../components/common/PageHeader';
 import SectionCard from '../components/common/SectionCard';
@@ -20,13 +20,13 @@ import ImpactMonitor from '../components/pipeline/ImpactMonitor';
 import SignalCard from '../components/pipeline/SignalCard';
 import SignalPlan from '../components/pipeline/SignalPlan';
 import SignalTable from '../components/pipeline/SignalTable';
-import { Trail, lineage } from '../components/pipeline/shared';
+import { Trail } from '../components/pipeline/shared';
 
 const CLOCK_MS = 15000;
 const running = (signal) => signal.state === 'new' || signal.state === 'open';
 
 function Signals({ connected, onNavigate, onContext }) {
-  const { lists, selected, select } = usePipeline('analysis', 'training', 'strategy');
+  const { lists, ready, chain, selected, select } = usePipeline();
   const strategies = lists.strategy;
   const { document: strategy, error: loadError } = usePipelineDocument('strategy', selected.strategy);
   const [off, setOff] = useState([]);                 // timeframes switched off
@@ -44,8 +44,9 @@ function Signals({ connected, onNavigate, onContext }) {
     () => Object.keys(TF_MINUTES).filter((tf) => built.some((item) => item.timeframe === tf)), [built]
   );
   const watched = available.filter((tf) => !off.includes(tf));
+  // timeframes that were studied and trained but have no pattern in this strategy: they cannot give a signal here
+  const missing = (chain.training?.timeframes || []).filter((tf) => !available.includes(tf));
   const { live, error, loading, refresh } = useLiveSignals(connected && watched.length ? selected.strategy : '', watched);
-  const chain = lineage(lists, 'strategy', selected.strategy, { training: selected.training, analysis: selected.analysis });
 
   const signals = live ? live.signals.filter((signal) => showAll || signal.passes) : [];
   const active = signals.filter(running);
@@ -67,7 +68,7 @@ function Signals({ connected, onNavigate, onContext }) {
 
   return (
     <>
-      <Trail current="live" {...chain} onNavigate={onNavigate} />
+      <Trail current="live" onNavigate={onNavigate} />
 
       <SectionCard>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2 }}>
@@ -77,7 +78,7 @@ function Signals({ connected, onNavigate, onContext }) {
               onChange={(e) => { select('strategy', e.target.value); setOff([]); setChosen(''); }}>
               {strategies.map((item) => (
                 <MenuItem key={item.id} value={item.id}>
-                  {item.name ? `${item.name} · ` : ''}{idTime(item.id)} · {item.built} patterns · {item.edges} with a tested edge
+                  {item.name ? `${item.name} · ` : ''}{idTime(item.id)} · {(item.timeframes || []).join(', ')} · {item.built} patterns · {item.edges} with a tested edge
                 </MenuItem>
               ))}
             </Select>
@@ -97,6 +98,22 @@ function Signals({ connected, onNavigate, onContext }) {
           </Typography>
           <Button variant="outlined" startIcon={<RefreshIcon />} onClick={refresh}>Refresh</Button>
         </Box>
+        {ready && !selected.strategy && (
+          <Alert severity="info" sx={{ mt: 2 }}
+            action={<Button color="inherit" size="small" onClick={() => onNavigate('/backtest')}>Open Backtest</Button>}>
+            {chain.training
+              ? `No strategy has been built from the training in view (${idTime(chain.training.id)}) yet, so there is nothing to watch for it. Build one in the Backtest tab, or choose another strategy above.`
+              : 'Choose a strategy above to watch its signals.'}
+          </Alert>
+        )}
+        {strategy && built.length > 0 && missing.length > 0 && (
+          <Alert severity="info" sx={{ mt: 2 }}
+            action={<Button color="inherit" size="small" onClick={() => onNavigate('/backtest')}>Open Backtest</Button>}>
+            This strategy has patterns on {available.join(', ')} bars only. Its training also covers {missing.join(', ')} bars,
+            but no pattern of {missing.length === 1 ? 'that timeframe' : 'those timeframes'} was built, so
+            {missing.length === 1 ? ' it is' : ' they are'} not watched here. Build a strategy with patterns on them to see their signals.
+          </Alert>
+        )}
         {strategy && built.length > 0 && (
           <Alert severity={paid.length ? 'success' : 'warning'} sx={{ mt: 2 }}
             action={<Button color="inherit" size="small" onClick={() => onNavigate('/backtest')}>Open its backtest</Button>}>
@@ -147,7 +164,7 @@ function Signals({ connected, onNavigate, onContext }) {
           <ImpactBoard timeframes={live.timeframes} leader={live.leader} />
 
           <SectionCard title="Earlier signals"
-            subtitle="Signals of the last 96 bars of each timeframe, followed bar by bar. A stop and a target touched in the same bar count as the stop.">
+            subtitle={`Signals of the last 96 bars of each timeframe, followed bar by bar as the backtest traded them: entered ${entryText(strategy?.settings.delay_minutes)}, one trade of a pattern per coin at a time. A stop and a target touched in the same bar count as the stop.`}>
             {live.recent.closed > 0 && (
               <Typography variant="body2" sx={{ mb: 1.5 }}>
                 {intFmt(live.recent.closed)} have finished: {intFmt(live.recent.wins)} made money, {pct(live.recent.net, 2)} a

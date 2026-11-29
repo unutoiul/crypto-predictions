@@ -40,8 +40,9 @@ function reading(study, tf, costBps) {
   const delay = study.settings.delay_minutes;
   const cost = known(costBps) ? costBps / 1e4 : null;
   const largest = Math.max(...RESPONSES.map(({ key }) => Math.abs(responses[key].moves[0] ?? 0)), Math.abs(first ?? 0));
+  const inBar = share(all);
   const lines = [
-    `On ${TF_NAME[tf]} bars the coins had already made ${times(share(all))} of Bitcoin’s move inside the impact bar: most of the following happens within the same bar.`,
+    `On ${TF_NAME[tf]} bars the coins had made ${times(inBar)} of Bitcoin’s move by the time the impact bar closed${inBar >= 0.9 ? ': the following happens inside the bar itself.' : ': part of their answer was still to come.'}`,
     `In the minute after the bar closed they went a further ${pct(first, DIGITS)} Bitcoin’s way; the coins that had lagged behind in the bar, ${pct(behind, DIGITS)}.`
       + ` Five minutes after the close the total was ${pct(last, DIGITS)}.`,
   ];
@@ -111,7 +112,7 @@ function FollowSpeed({ study, costBps }) {
       </DataTable>
 
       <Grid container spacing={3}>
-        <Grid item xs={12} lg={6}>
+        <Grid item xs={12}>
           <SectionTitle title={`${tf} bars: by what the coin did in the impact bar`}
             note="A coin that was behind when the bar closed catches up a little; one that overshot gives a little back." />
           <DataTable columns={[{ label: 'In the impact bar the coin', align: 'left' }, 'Cases', { label: 'Its move in the bar', align: 'right', help: HELP.inBar },
@@ -130,10 +131,10 @@ function FollowSpeed({ study, costBps }) {
             })}
           </DataTable>
         </Grid>
-        <Grid item xs={12} lg={6}>
+        <Grid item xs={12}>
           <SectionTitle title={`${tf} bars: coin by coin`} note="The coins that follow latest are at the top: they add the most after the bar has closed." />
           <DataTable columns={[{ label: 'Coin', align: 'left' }, { label: 'Its move in the bar', align: 'right', help: HELP.inBar }, ...afterColumns,
-            reliabilityColumn]} maxHeight={300}>
+            reliabilityColumn]} maxHeight={380}>
             {coins.map((coin) => {
               const stats = info.coins[coin].fast;
               return (

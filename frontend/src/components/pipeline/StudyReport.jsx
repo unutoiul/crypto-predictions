@@ -11,6 +11,7 @@ import HeatGrid from '../common/HeatGrid';
 import SectionCard from '../common/SectionCard';
 import SectionTitle from '../common/SectionTitle';
 import { Delta, TileRow } from '../common/values';
+import DelayStructure from './DelayStructure';
 import FollowSpeed from './FollowSpeed';
 
 const SIDES = [{ key: 'up', label: 'After a Bitcoin jump', sign: 1 }, { key: 'down', label: 'After a Bitcoin drop', sign: -1 }];
@@ -168,6 +169,7 @@ function StudyReport({ study, onTrain, costBps }) {
         )}
       </SectionCard>
 
+      <DelayStructure study={study} />
       <FollowSpeed study={study} costBps={costBps} />
 
       <SectionCard

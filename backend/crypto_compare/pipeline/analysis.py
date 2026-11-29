@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from ..utils import MS_PER_DAY, base_asset, ms_to_iso, parse_date, utc_now
-from . import store
+from . import delay, store
 from .bars import TIMEFRAMES, Bars, Market, load_market
 from .events import (BASE_PATTERNS, FAST_MINUTES, HORIZONS, PATTERN_KEYS, REF_HORIZON, WARMUP, Events, add_outcomes,
                      find, typical_move)
@@ -227,6 +227,15 @@ def run(raw_settings: dict[str, Any], defaults: dict[str, Any], *, base: Path | 
                 f"Bitcoin's way; the ones that had lagged behind in the bar, {behind * 100:+.3f}%")
     if not timeframes:
         raise ValueError("the period is too short for any of the chosen timeframes")
+    progress(0.96, "studying", "how late each coin follows, minute by minute")
+    late = delay.structure(market, settings["leader"], settings["start"], settings["end"], store=data_store)
+    if late["late"]:
+        log("follow Bitcoin late, minute by minute: " + ", ".join(
+            f"{name} ({late['coins'][name]['late_share']:.0%} of its following comes after the same minute)"
+            for name in late["late"]))
+    else:
+        log("no coin follows Bitcoin late: each makes its move in the same minute. The delay is found in the "
+            "least-traded coins")
     found = findings(timeframes)
     clear = [item for item in found if item["strength"] == "clear"]
     for item in clear[:5]:
@@ -239,7 +248,7 @@ def run(raw_settings: dict[str, Any], defaults: dict[str, Any], *, base: Path | 
         "settings": {**settings, "timeframes": list(timeframes)},
         "data": {"start_ms": market.start_ms, "end_ms": market.end_ms, "minutes": market.minutes.n,
                  "quality": market.quality, "skipped_timeframes": skipped},
-        "timeframes": timeframes, "findings": found,
+        "timeframes": timeframes, "findings": found, "delay": late,
         "elapsed_seconds": round(time.perf_counter() - started, 1),
     }
     document["summary"] = {
@@ -248,7 +257,7 @@ def run(raw_settings: dict[str, Any], defaults: dict[str, Any], *, base: Path | 
         "threshold": settings["threshold"], "delay_minutes": settings["delay_minutes"],
         "impacts": sum(v["impacts"]["up"] + v["impacts"]["down"] for v in timeframes.values()),
         "cases": sum(v["events"] for v in timeframes.values()), "findings": len(found),
-        "clear_findings": sum(item["strength"] == "clear" for item in found),
+        "clear_findings": sum(item["strength"] == "clear" for item in found), "late_coins": late["late"],
         "headline": found[0]["text"] if found and found[0]["strength"] == "clear"
         else "No coin moved reliably one way after a Bitcoin impact.",
     }

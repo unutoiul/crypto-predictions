@@ -5,8 +5,10 @@ import {
 } from '@mui/material';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import { useMarketUniverse } from '../../hooks/useMarketUniverse';
 import api from '../../services/api';
 import { intFmt } from '../../utils/format';
+import { TIERS, rankedCoins } from '../../utils/market';
 import { TF_NAME } from '../../utils/pipeline';
 import DataTable from '../common/DataTable';
 import ImpactThreshold from './ImpactThreshold';
@@ -15,6 +17,10 @@ const DAY_MS = 86400000;
 const PRESETS = [{ label: '6 months', days: 182 }, { label: '1 year', days: 365 }, { label: '2 years', days: 730 }];
 const MEMORY_WARN_GB = 3;
 const ONE_MINUTE_MAX_DAYS = 731;   // the backend refuses longer 1-minute studies
+const LIQUIDITY_HELP = {
+  meaning: 'The coin’s rank by number of trades on Binance over the last 24 hours, and its tier: High is the 10 most traded, Mid ranks 11 to 50, Low the rest.',
+  example: '“Low” at rank 312: one of the least traded coins, the kind that follows Bitcoin late.',
+};
 const ENTRY_DELAYS = [
   { minutes: 0, label: 'At the close' }, { minutes: 1, label: '1 minute after' }, { minutes: 2, label: '2 minutes after' },
 ];
@@ -25,8 +31,11 @@ const earliest = (days) => [...days].sort()[0];
 
 /**
  * What a new study looks at, chosen from the price history that is already downloaded: which
- * coins, which stretch of their stored dates, which timeframes, and how large a Bitcoin move
- * counts as an impact. Downloading happens in step 1 only.
+ * coins, which stretch of their stored dates, which timeframes, when a trade is entered and how
+ * large a Bitcoin move counts as an impact. Downloading happens in step 1 only.
+ *
+ * Each coin shows its liquidity tier on Binance today: the paper this app follows found that
+ * the heavily traded coins answer Bitcoin within the minute and the least traded ones late.
  */
 function StudyForm({ options, busy, onRun, onOpenDownload }) {
   const { leader } = options.defaults;
@@ -53,6 +62,15 @@ function StudyForm({ options, busy, onRun, onOpenDownload }) {
   const [threshold, setThreshold] = useState(options.defaults.threshold);
   const [delay, setDelay] = useState(options.defaults.delay_minutes ?? 1);
   const [cover, setCover] = useState(null);
+  const market = useMarketUniverse();
+  const liquidity = useMemo(
+    () => new Map(rankedCoins(market.universe, leader).map((coin) => [coin.symbol, coin])), [market.universe, leader]
+  );
+  const ranked = liquidity.size > 0;
+  // the paper's late followers are the least-traded coins: say so when none of them is in the study
+  // (a coin that no longer trades has no tier today and is not counted as heavily traded)
+  const noLowLiquidity = ranked && coins.length > 0
+    && coins.every((coin) => ['high', 'mid'].includes(liquidity.get(coin)?.tier));
 
   const symbols = useMemo(() => [leader, ...coins], [leader, coins]);
   const validDates = Boolean(start && end && start < end);
@@ -119,7 +137,8 @@ function StudyForm({ options, busy, onRun, onOpenDownload }) {
         </Button>
         {onOpenDownload && <Button size="small" onClick={onOpenDownload}>Download more</Button>}
       </Box>
-      <DataTable columns={[{ label: '', align: 'left' }, { label: 'Coin', align: 'left' }, { label: 'From', align: 'left' },
+      <DataTable columns={[{ label: '', align: 'left' }, { label: 'Coin', align: 'left' },
+        ranked && { label: 'Liquidity today', align: 'left', help: LIQUIDITY_HELP }, { label: 'From', align: 'left' },
         { label: 'To', align: 'left' }, 'Months', 'One-minute bars']} maxHeight={300}>
         {[stored[leader], ...available].map((row) => {
           const isLeader = row.symbol === leader;
@@ -134,6 +153,11 @@ function StudyForm({ options, busy, onRun, onOpenDownload }) {
               <TableCell sx={{ fontWeight: 600 }}>
                 {row.symbol}{isLeader && <Chip size="small" variant="outlined" label="leader" sx={{ ml: 1 }} />}
               </TableCell>
+              {ranked && (
+                <TableCell>
+                  {liquidity.has(row.symbol) ? `${TIERS[liquidity.get(row.symbol).tier].label} · #${liquidity.get(row.symbol).rank}` : '–'}
+                </TableCell>
+              )}
               <TableCell>{row.first}</TableCell>
               <TableCell>{row.last}</TableCell>
               <TableCell align="right">{row.months}</TableCell>
@@ -142,6 +166,16 @@ function StudyForm({ options, busy, onRun, onOpenDownload }) {
           );
         })}
       </DataTable>
+      {noLowLiquidity && (
+        <Alert severity="info" sx={{ mt: 1.5 }} action={onOpenDownload && (
+          <Button color="inherit" size="small" endIcon={<ArrowForwardIcon />} onClick={onOpenDownload}>Data Download</Button>
+        )}>
+          Every ticked coin is in the High or Mid liquidity tier. The paper this app follows found that such coins
+          answer Bitcoin inside the same minute; the coins that follow late are the least traded ones (rank 51 and
+          below, most of all the bottom 50). To study the delay, download a few of those in Data Download and tick
+          them here.
+        </Alert>
+      )}
 
       <Typography variant="subtitle2" sx={{ mt: 3, mb: 1 }}>Period</Typography>
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 1 }}>

@@ -95,7 +95,7 @@ function TimeframesCompared({ training }) {
             <TableCell align="right">{barsToTime(tf, rules.ref_horizon)}</TableCell>
             <TableCell align="right">{intFmt(info.scored)}</TableCell>
             <TableCell align="right">±{pct(info.typical_ref_move, 2, false)}</TableCell>
-            <TableCell align="right">{cost > 0 ? times(cost / info.typical_ref_move, 1) : '–'}</TableCell>
+            <TableCell align="right">{cost > 0 ? times(cost / info.typical_ref_move, 2) : '–'}</TableCell>
             <TableCell align="right">{num(info.auc, 3)}</TableCell>
             <TableCell sx={{ whiteSpace: 'normal', minWidth: 200 }}>
               {best ? <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><SideChip side={best.side} variant="outlined" />{best.label}</Box> : '–'}
@@ -247,9 +247,9 @@ function Patterns({ onAddLog, onNavigate }) {
               </Select>
             </FormControl>
             <TextField size="small" type="number" label="Round-trip cost" value={costShown} sx={{ width: 190 }}
-              onChange={(e) => setCost(e.target.value)} inputProps={{ step: 0.05, min: 0, max: 2 }}
+              onChange={(e) => setCost(e.target.value)} inputProps={{ step: 0.01, min: 0, max: 2 }}
               InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
-              helperText="two fees plus the spread" error={!validCost} />
+              helperText="two fees plus the spread; the paper assumes 0.04" error={!validCost} />
             <Button variant="contained" size="large" onClick={start} disabled={step.busy || !study || !validCost}
               startIcon={step.busy ? <CircularProgress size={18} color="inherit" /> : <PlayArrowIcon />}>
               {step.busy ? 'Training…' : 'Start training'}

@@ -16,8 +16,8 @@ import polars as pl
 import pytest
 
 from crypto_compare import data_loader as dl
-from crypto_compare.pipeline import (analysis, bars as pbars, builder, events as pev, live, preview, stats, store,
-                                     training)
+from crypto_compare.pipeline import (analysis, bars as pbars, builder, delay, events as pev, live, preview, stats,
+                                     store, training)
 from crypto_compare.utils import MS_PER_DAY, MS_PER_MINUTE, date_to_ms
 
 START, END = "2024-01-01", "2024-02-29"
@@ -417,6 +417,50 @@ def test_the_study_measures_how_each_coin_answers(trained):
     assert clear and {f["coin"] for f in clear} <= set(FOLLOWERS) and clear[0]["kind"] == "continues"
     assert "the same way as Bitcoin" in clear[0]["text"] and study["summary"]["headline"] == clear[0]["text"]
     assert store.listing("analysis", trained["base"])[0]["id"] == study["id"]
+
+
+def test_the_study_finds_which_coins_follow_bitcoin_late(tmp_path):
+    """The paper's tests, minute by minute, on coins that answer Bitcoin at once, half late and mostly late."""
+    rng = np.random.default_rng(11)
+    btc = make_returns(planted=False, seed=31)["BTC"]
+    minute_later = np.concatenate([[0.0], btc[:-1]])
+    recipe = {"SLOW": (0.2, 0.6, 0.3), "LATE": (0.4, 0.5, 1.0), "HALF": (0.8, 0.1, 10.0), "SYNC": (0.9, 0.0, 40.0)}
+    returns = {"BTC": btc, **{name: at_once * btc + late * minute_later + rng.normal(0.0, 0.0002, N)
+                              for name, (at_once, late, _) in recipe.items()}}
+    frames = make_frames(returns)
+    for name, (_, _, per_minute) in recipe.items():          # the later a coin follows, the less it is traded
+        frames[name] = frames[name].with_columns(pl.Series("trades", rng.poisson(per_minute, N).astype(np.int64)))
+    root = tmp_path / "binance_spot_1m"
+    write_store(root, frames)
+    market = pbars.load_market(list(returns), START, END, ["5m"], store=root)
+    found = delay.structure(market, "BTC", START, END, store=root)
+    assert found["lags"] == list(range(-5, 6)) and set(found["coins"]) == set(recipe)
+    at = found["lags"].index(0)
+    late, sync = found["coins"]["LATE"], found["coins"]["SYNC"]
+    assert late["xcorr"][at + 1] > 0.6 > late["xcorr"][at] > 0.4               # most of it a minute later
+    assert abs(late["xcorr"][at - 1]) < 0.05 and abs(late["xcorr"][at + 2]) < 0.05   # nothing before, nothing after that
+    assert sync["xcorr"][at] > 0.9 and max(abs(v) for i, v in enumerate(sync["xcorr"]) if i != at) < 0.05
+    assert late["isi"] == pytest.approx(late["xcorr"][at] - sum(late["xcorr"][at + 1:]) / 5)
+    assert found["coins"]["SLOW"]["isi"] < late["isi"] < found["coins"]["HALF"]["isi"] < sync["isi"]
+    assert late["late_share"] > 0.5 and sync["late_share"] < 0.1 and found["late"] == ["SLOW", "LATE"]
+    assert not found["coins"]["HALF"]["late"]                  # a tenth of its following comes later: below the bar
+    # Bitcoin's last minute predicts the late coin, by half of Bitcoin's move; nothing predicts Bitcoin
+    assert late["follows"]["significant"] and late["follows"]["f"] > 1000 and late["pass_through"] == pytest.approx(0.5, abs=0.03)
+    assert sync["follows"]["f"] < 10 and abs(sync["pass_through"]) < 0.02
+    assert all(found["coins"][name]["leads"]["f"] < 10 for name in recipe)
+    # the less a coin is traded, the later it follows (H2)
+    assert late["trades"] == pytest.approx(N, rel=0.05) and late["trades_per_day"] == pytest.approx(1440, rel=0.05)
+    assert 0.6 < late["active_share"] < 0.66 and sync["active_share"] > 0.99
+    test = found["liquidity"]
+    assert test["n"] == 4 and test["r"] > 0.9 and test["p"] < 0.05 and test["supported"]
+    assert delay.liquidity_test([0.5, 0.6], [100, 200]) is None       # two coins say nothing
+
+    study = analysis.run({"coins": list(recipe), "start": START, "end": END, "timeframes": ["5m"]}, SETTINGS,
+                         base=tmp_path, data_store=root)
+    assert study["delay"]["late"] == ["SLOW", "LATE"] and study["summary"]["late_coins"] == ["SLOW", "LATE"]
+    # the same delay seen from the impacts: the late coin makes its move in the minute after the bar closed
+    first_minute = study["timeframes"]["5m"]["coins"]["LATE"]["fast"]["moves"][0]
+    assert first_minute > 0.0003 > abs(study["timeframes"]["5m"]["coins"]["SYNC"]["fast"]["moves"][0])
 
 
 def test_a_planted_follow_through_is_found_and_ranked_first(trained):

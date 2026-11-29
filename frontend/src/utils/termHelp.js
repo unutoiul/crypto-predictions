@@ -158,5 +158,11 @@ export const termHelp = {
     '60% means 6 in 10.'),
   'After costs, per trade': explain('The average result of one trade after the assumed round-trip cost is taken off.',
     '+0.5% means $5 per $1,000 traded.'),
+  'Before costs, per trade': explain('The average result of one trade before the round-trip cost is taken off: what the signal itself is worth.',
+    '+0.01% before costs and −0.24% after: the signal points the right way, the cost is larger.'),
+  Entry: explain('When a trade starts after the impact bar closes. It is chosen in the study and used by every later step.',
+    '“At the close” is what a program can do; “1 min after” is a person reading the Live Dashboard.'),
+  Bars: explain('The timeframes a step works on. A timeframe that is not here was not studied, trained or built, so it gives no signal.',
+    '1m, 5m: one-minute and five-minute bars.'),
 
 };

@@ -5,10 +5,10 @@ import {
 } from '@mui/material';
 import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import { usePipeline, usePipelineDocument } from '../hooks/usePipeline';
+import { usePipeline, usePipelineDocument, useStepJob } from '../hooks/usePipeline';
 import { CHART_COLORS, VALUE_FORMATS, groupedBarOptions } from '../theme/charts';
 import { intFmt, num, pct } from '../utils/format';
-import { coinsText, idTime, patternId, splitPatternId, times } from '../utils/pipeline';
+import { coinsText, entryShort, entryText, idTime, patternId, splitPatternId, times } from '../utils/pipeline';
 import Chart from '../components/common/Chart';
 import DataTable from '../components/common/DataTable';
 import JobProgress from '../components/common/JobProgress';
@@ -20,7 +20,7 @@ import { Delta, TileRow } from '../components/common/values';
 import { defaultPicks } from '../components/pipeline/PatternTable';
 import StrategyDetail from '../components/pipeline/StrategyDetail';
 import StrategyTable from '../components/pipeline/StrategyTable';
-import { EdgeChip, SavedList, SideChip, Trail, lineage, useDelete, useStepJob } from '../components/pipeline/shared';
+import { EdgeChip, NothingYet, SavedList, SideChip, Trail, useDelete } from '../components/pipeline/shared';
 
 const COLUMNS = [
   { label: 'Name', align: 'left', render: (row) => row.name || '–' },
@@ -37,6 +37,12 @@ const COLUMNS = [
       : '–'),
   },
 ];
+
+const BEFORE_COSTS = {
+  label: 'Before costs, per trade', align: 'right',
+  help: { meaning: 'The average result of the trades on unseen months before the cost is taken off: what the signals themselves are worth.',
+    example: '+0.05% before costs and −0.20% after: the plan makes money, the round trip takes more.' },
+};
 
 /** Number of trade plans the builder tries for one pattern. */
 function planCount(ladder) {
@@ -65,7 +71,7 @@ function StrategyReport({ strategy, onLive }) {
     <>
       <SectionCard
         title="What the backtest says"
-        subtitle={`For each pattern the builder searched ${intFmt(settings.plans)} trade plans. Each test month was traded with the plan that was best on the months before it, on the one-minute path, with ${pct(settings.cost_bps / 1e4, 2, false)} taken off every trade.`}
+        subtitle={`For each pattern the builder searched ${intFmt(settings.plans)} trade plans. Each test month was traded with the plan that was best on the months before it, entered ${entryText(settings.delay_minutes)} and followed on the one-minute path, with ${pct(settings.cost_bps / 1e4, 2, false)} taken off every trade.`}
         actions={(
           <Button variant="contained" endIcon={<ArrowForwardIcon />} onClick={onLive} disabled={built.length === 0} sx={{ textTransform: 'none' }}>
             Watch this strategy live
@@ -111,8 +117,8 @@ function StrategyReport({ strategy, onLive }) {
             </Grid>
             <Grid item xs={12} lg={7}>
               <SectionTitle title="The same in numbers" />
-              <DataTable columns={['Bars', 'Strategies', 'Trades', 'Trades won', 'After costs, per trade', 'Reliability', 'Months in profit',
-                { label: 'Verdict', align: 'left' }]}>
+              <DataTable columns={['Bars', 'Strategies', 'Trades', 'Trades won', BEFORE_COSTS, 'After costs, per trade', 'Reliability',
+                'Months in profit', { label: 'Verdict', align: 'left' }]}>
                 {tfs.map((tf) => {
                   const row = strategy.by_timeframe[tf];
                   return (
@@ -121,6 +127,7 @@ function StrategyReport({ strategy, onLive }) {
                       <TableCell align="right">{row.patterns}</TableCell>
                       <TableCell align="right">{intFmt(row.n)}</TableCell>
                       <TableCell align="right">{pct(row.win_rate, 0, false)}</TableCell>
+                      <TableCell align="right">{row.n ? <Delta value={row.net + settings.cost_bps / 1e4} digits={3} /> : '–'}</TableCell>
                       <TableCell align="right"><Delta value={row.net} digits={2} /></TableCell>
                       <TableCell align="right">{row.n ? num(row.t_stat, 1) : '–'}</TableCell>
                       <TableCell align="right">{row.months ? `${Math.round((row.months_positive || 0) * row.months)} of ${row.months}` : '–'}</TableCell>
@@ -148,28 +155,18 @@ function StrategyReport({ strategy, onLive }) {
 
 /** Step 4: build a stop and three targets for the chosen patterns and test them on months not seen. */
 function Strategies({ onAddLog, onNavigate }) {
-  const { options, lists, selected, select, reload, remove, chosen, choose, error, clearError } = usePipeline('analysis', 'training', 'strategy');
-  const [trainingChoice, setTrainingChoice] = useState('');
+  const { options, lists, ready, chain, selected, select, remove, chosen, choose, error, clearError } = usePipeline();
   const [cost, setCost] = useState('');
   const [name, setName] = useState('');
   const [everyTf, setEveryTf] = useState(false);
   const log = (message, type = 'info') => onAddLog && onAddLog(message, type);
-  const step = useStepJob('strategy', (finished) => {
-    if (finished.status === 'completed' && finished.result) {
-      log(`Strategy ${finished.result.id} finished`, 'success');
-      reload('strategy', finished.result.id);
-    } else if (finished.status === 'failed') {
-      log(`Strategy build failed: ${finished.error}`, 'error');
-    }
-  });
+  const step = useStepJob('strategy');
   const deletion = useDelete('strategy', 'strategy', remove, log);
   const trainings = lists.training || [];
   const strategies = lists.strategy;
-  const trainingId = trainings.some((item) => item.id === (trainingChoice || selected.training))
-    ? (trainingChoice || selected.training) : (trainings[0]?.id || '');
+  const trainingId = selected.training;         // the training in view is the one a strategy is built from
   const { document: training } = usePipelineDocument('training', trainingId);
   const { document: strategy, loading, error: loadError } = usePipelineDocument('strategy', selected.strategy);
-  const chain = lineage(lists, 'strategy', selected.strategy, { training: trainingId });
 
   const picks = training ? (chosen[training.id] ?? defaultPicks(training)) : [];
   const labels = useMemo(() => {
@@ -193,17 +190,13 @@ function Strategies({ onAddLog, onNavigate }) {
   const validCost = costShown !== '' && Number(costShown) >= 0 && Number(costShown) <= 2;
   const ladder = options?.defaults.ladder;
 
-  const build = async () => {
-    const started = await step.start({
-      training_id: training.id, patterns: toBuild, name: name.trim() || undefined,
-      cost_bps: Math.round(Number(costShown) * 10000) / 100,
-    });
-    if (started) log(`Started: ${started.title}`);
-  };
-  const live = () => {
-    select('strategy', strategy.id);
-    onNavigate('/live');
-  };
+  const build = () => step.start({
+    training_id: training.id, patterns: toBuild, name: name.trim() || undefined,
+    cost_bps: Math.round(Number(costShown) * 10000) / 100,
+  });
+  const live = () => onNavigate('/live');         // the strategy in view is the one the live screen reads
+  const bars = [...new Set(toBuild.map((item) => item.timeframe))];
+  const left = training ? Object.keys(training.timeframes).filter((tf) => !bars.includes(tf)) : [];
   const problem = step.error || error || loadError || deletion.error;
 
   return (
@@ -214,7 +207,7 @@ function Strategies({ onAddLog, onNavigate }) {
         and a holding time, then trades the result on months that played no part in choosing it. A built strategy
         can be watched on the <strong>Live Dashboard</strong>.
       </PageHeader>
-      <Trail current="strategy" {...chain} onNavigate={onNavigate} />
+      <Trail current="strategy" onNavigate={onNavigate} />
 
       <SectionCard title="Build strategies"
         subtitle={ladder ? `The search covers ${intFmt(planCount(ladder))} trade plans per pattern: buy or sell, ${ladder.stops.length} stops, every rising triple of ${ladder.targets.length} targets, ${ladder.holds.length} holding times (${ladder.holds.join(', ')} bars), stop moved to the entry or not, with or without the model's backing.` : undefined}>
@@ -227,25 +220,30 @@ function Strategies({ onAddLog, onNavigate }) {
             <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 2, mb: 2 }}>
               <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 420 }, maxWidth: '100%' }}>
                 <InputLabel id="strategy-training">Training</InputLabel>
-                <Select labelId="strategy-training" label="Training" value={trainingId} onChange={(e) => setTrainingChoice(e.target.value)}>
+                <Select labelId="strategy-training" label="Training" value={trainingId} onChange={(e) => select('training', e.target.value)}>
                   {trainings.map((item) => (
                     <MenuItem key={item.id} value={item.id}>
-                      {idTime(item.id)} · {coinsText(item.coins, 2)} · impacts from {times(item.threshold)} · {item.edges} of {item.patterns} patterns paid
+                      {idTime(item.id)} · {coinsText(item.coins, 2)} · {(item.timeframes || []).join(', ')} · impacts from {times(item.threshold)} · entry {entryShort(item.delay_minutes)} · {item.edges} of {item.patterns} patterns paid
                     </MenuItem>
                   ))}
                 </Select>
               </FormControl>
               <TextField size="small" type="number" label="Round-trip cost" value={costShown} sx={{ width: 190 }}
-                onChange={(e) => setCost(e.target.value)} inputProps={{ step: 0.05, min: 0, max: 2 }}
+                onChange={(e) => setCost(e.target.value)} inputProps={{ step: 0.01, min: 0, max: 2 }}
                 InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }} error={!validCost}
                 helperText="0.25 for spot, about 0.10 for futures" />
               <TextField size="small" label="Name (optional)" value={name} onChange={(e) => setName(e.target.value.slice(0, 60))} sx={{ width: 240 }} />
             </Box>
             <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
-              Patterns to build ({toBuild.length})
+              Patterns to build ({toBuild.length}){bars.length > 0 && ` on ${bars.join(', ')} bars`}
             </Typography>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, mb: 1 }}>
-              {!training && <CircularProgress size={18} />}
+              {!training && trainingId && <CircularProgress size={18} />}
+              {!trainingId && (
+                <Typography variant="body2" color="text.secondary">
+                  The study in view has not been trained yet. Choose a training above, or train on the study in the Training tab.
+                </Typography>
+              )}
               {training && picks.filter((id) => labels[id]).map((id) => {
                 const { timeframe } = splitPatternId(id);
                 return (
@@ -264,6 +262,13 @@ function Strategies({ onAddLog, onNavigate }) {
                 label={`Test each of them on every timeframe (${training ? Object.keys(training.timeframes).join(', ') : ''})`} />
               <Button size="small" onClick={() => onNavigate('/training')}>Change the selection in Training</Button>
             </Box>
+            {training && toBuild.length > 0 && left.length > 0 && (
+              <Alert severity="info" sx={{ mb: 2 }}>
+                Nothing is ticked on {left.join(', ')} bars, so the strategy will not trade them and the Live Dashboard
+                will not watch them. Tick a pattern of {left.length === 1 ? 'that timeframe' : 'those timeframes'} in
+                Training, or tick the box above, to carry {left.length === 1 ? 'it' : 'them'} along.
+              </Alert>
+            )}
             <Button variant="contained" size="large" onClick={build} disabled={step.busy || !training || toBuild.length === 0 || !validCost}
               startIcon={step.busy ? <CircularProgress size={18} color="inherit" /> : <PlayArrowIcon />}>
               {step.busy ? 'Building…' : 'Build and test'}
@@ -285,6 +290,10 @@ function Strategies({ onAddLog, onNavigate }) {
         )}
       </SectionCard>
 
+      {ready && chain.training && !selected.strategy && (
+        <NothingYet what="strategy" from={`the training of ${idTime(chain.training.id)}`}
+          action="Select Build and test above, or pick another training or a saved strategy." />
+      )}
       {selected.strategy && !strategy && loading && <Loading py={4} />}
       {strategy && <StrategyReport key={strategy.id} strategy={strategy} onLive={live} />}
     </>
