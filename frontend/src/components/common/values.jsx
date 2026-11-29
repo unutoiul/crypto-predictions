@@ -1,5 +1,5 @@
 /** Small pieces that display one value. */
-import { Box, Paper, Typography } from '@mui/material';
+import { Box, Grid, Paper, Typography } from '@mui/material';
 import { pct, signColor } from '../../utils/format';
 import HelpLabel from './HelpLabel';
 
@@ -26,6 +26,17 @@ export function StatTile({ label, value, note }) {
         </Typography>
       )}
     </Paper>
+  );
+}
+
+/** A row of headline numbers. tiles: [{ label, value, note }]. */
+export function TileRow({ tiles }) {
+  return (
+    <Grid container spacing={1.5}>
+      {tiles.map((tile) => (
+        <Grid item xs={6} md={4} lg={12 / Math.min(tiles.length, 6)} key={tile.label}><StatTile {...tile} /></Grid>
+      ))}
+    </Grid>
   );
 }
 

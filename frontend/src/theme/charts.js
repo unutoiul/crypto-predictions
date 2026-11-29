@@ -71,6 +71,8 @@ export const VALUE_FORMATS = {
   signedPercent: (y) => signedPercent(y),
   percent: fixed(1, '%'),
   wholePercent: fixed(0, '%'),
+  signedPercent2: (y) => signedPercent(y, 2),
+  times: fixed(1, '×'),
   points: (y) => `${y > 0 ? '+' : ''}${y.toFixed(1)} pts`,
   bps: fixed(1, ' bps'),
   score: fixed(3),
@@ -186,10 +188,11 @@ export function barOptions({ rows }) {
  * series: [{ name, color, values }] with one value per category, in display units.
  * `format` writes a value in labels and tooltips; `baseline` is the value bars grow from
  * (0.5 for an AUC, where one half means "no information"). `vertical` draws columns.
+ * `marks`: [{ value, label }] draws labelled reference levels across the plot.
  */
 export function groupedBarOptions({
   categories, series, format = VALUE_FORMATS.signedPercent, axisSuffix = '%', baseline = 0, min, max,
-  labels = true, vertical = false, height,
+  labels = true, vertical = false, height, marks = [], axisTitle,
 }) {
   const barWidth = vertical ? 14 : [16, 11, 9][Math.min(series.length, 3) - 1];
   const groupHeight = series.length * (barWidth + 3) + 14;
@@ -202,12 +205,20 @@ export function groupedBarOptions({
     xAxis: {
       categories,
       tickLength: 0,
-      labels: { style: valueStyle },
+      title: { text: axisTitle },
+      labels: { style: vertical ? labelStyle : valueStyle },
     },
     yAxis: {
       title: { text: undefined },
       labels: { format: `{value}${axisSuffix}` },
-      plotLines: [{ value: baseline, color: line.axis, width: 1, zIndex: 3 }],
+      plotLines: [
+        { value: baseline, color: line.axis, width: 1, zIndex: 3 },
+        // levels the bars are read against, such as the cost a trade has to beat
+        ...marks.map((mark) => ({
+          value: mark.value, color: text.secondary, width: 1, zIndex: 4,
+          label: { text: mark.label, align: 'left', x: 4, y: mark.value >= baseline ? -5 : 13, style: labelStyle },
+        })),
+      ],
       min,
       max,
       maxPadding: labels ? 0.12 : 0.04,

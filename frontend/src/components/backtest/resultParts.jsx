@@ -1,7 +1,6 @@
 /** Pieces shared by the single-regime and walk-forward result views. */
-import { Alert, Box, Grid, Typography } from '@mui/material';
+import { Alert, Box, Typography } from '@mui/material';
 import { STATUS } from '../../utils/status';
-import { StatTile } from '../common/values';
 
 /** The plain-language assessment of a result. */
 export function Verdict({ assessment }) {
@@ -19,13 +18,4 @@ export function Verdict({ assessment }) {
   );
 }
 
-/** A row of headline numbers. tiles: [{ label, value, note }]. */
-export function TileRow({ tiles }) {
-  return (
-    <Grid container spacing={1.5}>
-      {tiles.map((tile) => (
-        <Grid item xs={6} md={4} lg={12 / Math.min(tiles.length, 6)} key={tile.label}><StatTile {...tile} /></Grid>
-      ))}
-    </Grid>
-  );
-}
+export { TileRow } from '../common/values';

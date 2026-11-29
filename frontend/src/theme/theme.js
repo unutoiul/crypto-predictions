@@ -19,6 +19,7 @@ export const theme = createTheme({
     chart: {
       series: colors.chart.series,
       accent: colors.chart.series[0],
+      negative: colors.chart.negative,
       axis: colors.line.axis,
     },
   },

@@ -65,3 +65,13 @@ export function localDateTime(isoString) {
   const date = new Date(isoString);
   return `${localDate(isoString)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
+
+/** Time left until `ms` (or since, when it has passed): 4d 23h / 3h 20m / 12 min. */
+export function countdown(ms, now = Date.now()) {
+  if (!finite(ms)) return '–';
+  const minutes = Math.round(Math.abs(ms - now) / 60000);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours}h ${pad(minutes % 60)}m`;
+  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+}

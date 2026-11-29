@@ -68,7 +68,7 @@ DISCLAIMER = (
 MIN_COVERAGE = 0.95
 # Settings that do not change the numbers stored in a regime's checkpoints: each control has
 # its own checkpoint, the other two blocks are not used by a regime run.
-_FINGERPRINT_SKIP = ("controls", "paper_reference", "walk_forward")
+_FINGERPRINT_SKIP = ("controls", "paper_reference", "walk_forward", "desk")
 
 
 def _noop_progress(_fraction: float, _phase: str, _detail: str) -> None:

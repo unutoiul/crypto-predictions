@@ -85,6 +85,30 @@ walk_forward:
   test_days: 7
   step_days: 7
 
+# The trade desk on the Live Dashboard: direction forecasts on hourly bars.
+# The defaults use as much history as Binance has for today's busiest coins: the test then
+# covers three years, rising and falling markets alike. Setting it up takes about ten minutes.
+desk:
+  universe: auto       # auto = BTC, ETH and the most traded coins right now; or a list such as [SOL, XRP, DOGE]
+  size: 35             # coins followed besides BTC and ETH (auto only)
+  history_days: 1460   # hourly bars downloaded; the first year only trains, the rest is tested month by month
+  horizons: [4, 24, 72] # hours ahead
+  cost_bps: 25         # a round trip: two taker fees of 0.10% plus the spread
+  test_days: 30        # each test month is forecast by a model trained only on the data before it
+  min_train_days: 365
+  buckets: 20          # forecasts are sorted into this many groups, most bearish to most bullish
+  seed: 42
+  num_threads: 8
+  model:               # LightGBM, kept small on purpose: hourly returns are mostly noise
+    n_estimators: 200
+    learning_rate: 0.05
+    num_leaves: 15
+    min_data_in_leaf: 400
+    feature_fraction: 0.7
+    bagging_fraction: 0.7
+    bagging_freq: 1
+    lambda_l2: 5.0
+
 # Market regimes studied in the paper (UTC dates, both inclusive).
 regimes:
   bull:

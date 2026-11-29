@@ -21,6 +21,7 @@ import Loading from '../components/common/Loading';
 import PageHeader from '../components/common/PageHeader';
 import SectionCard from '../components/common/SectionCard';
 import SignalTile from '../components/dashboard/SignalTile';
+import TradeDesk from '../components/desk/TradeDesk';
 
 const REFRESH_MS = 20000;
 
@@ -88,14 +89,27 @@ function LiveDashboard({ connected, onOpenTraining }) {
   return (
     <>
       <PageHeader title="Live Dashboard">
-        Choose a saved run under <strong>Models from</strong>. Each coin shows what the model would do for the next minute
-        based on the latest prices from Binance. These are simulated signals.
+        Three checks before a trade: whether any forecast has a <strong>tested edge</strong>, whether the market is
+        helping, and whether an event is about to move prices. Below them, the one-minute signals of the trained run
+        chosen under <strong>Models from</strong>. Everything here is analysis: nothing places orders.
       </PageHeader>
 
       {!connected && (
         <Alert severity="warning" sx={{ mb: 3 }}>
           The backend is not reachable at {api.baseUrl}. Start it with <code>python main.py</code> in the backend folder.
         </Alert>
+      )}
+
+      <TradeDesk connected={connected} />
+
+      {connected && (
+        <Typography variant="h6" component="h2" sx={{ mt: 1, mb: 0.5 }}>One-minute lag signals</Typography>
+      )}
+      {connected && (
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          The paper&apos;s strategy, read live: what the entry and hold models of a trained run say about the minute
+          that is starting. The Backtest tab shows why these are a monitor of the lead-lag effect and not trade signals.
+        </Typography>
       )}
 
       {connected && noModels && (
@@ -123,9 +137,9 @@ function LiveDashboard({ connected, onOpenTraining }) {
                   Signals for the minute starting {utcDateTime(live?.as_of_ms)} · refreshes every {REFRESH_MS / 1000} s
                 </Typography>
               </Box>
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, minWidth: 0, maxWidth: '100%' }}>
                 {sources.length > 0 && (
-                  <FormControl size="small" sx={{ minWidth: { xs: 240, sm: 320 }, maxWidth: 520 }}>
+                  <FormControl size="small" sx={{ minWidth: { xs: 0, sm: 320 }, width: { xs: '100%', sm: 'auto' }, maxWidth: { xs: '100%', sm: 520 } }}>
                     <InputLabel id="model-source">Models from</InputLabel>
                     <Select labelId="model-source" label="Models from" value={source} onChange={(e) => setSource(e.target.value)}>
                       {sources.map((s) => <MenuItem key={s.value} value={s.value}>{s.label}</MenuItem>)}

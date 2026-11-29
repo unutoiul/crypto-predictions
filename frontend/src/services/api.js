@@ -138,6 +138,12 @@ export const api = {
     const query = params.toString();
     return request(`/api/research/signals/live${query ? `?${query}` : ''}`);
   },
+  // Trade desk (Live Dashboard)
+  deskForecast: () => request('/api/desk/forecast'),
+  deskBackdrop: () => request('/api/desk/backdrop'),
+  deskEvents: () => request('/api/desk/events'),
+  startDeskTraining: () => post('/api/desk/train'),
+
   reportUrl: (id) => withToken(`${API_BASE}/api/research/runs/${encodeURIComponent(id)}/report`),
   fileUrl: (id, name) => withToken(`${API_BASE}/api/research/runs/${encodeURIComponent(id)}/files/${name}`),
 };
