@@ -1,7 +1,12 @@
 /** Words and arithmetic shared by the four pipeline steps. */
 
-export const TF_MINUTES = { '1m': 1, '5m': 5, '15m': 15, '30m': 30, '1h': 60 };
-export const TF_NAME = { '1m': '1-minute', '5m': '5-minute', '15m': '15-minute', '30m': '30-minute', '1h': '1-hour' };
+/** The timeframes, shortest first, with the length of a bar in seconds. Studies saved earlier may carry 30m and 1h. */
+export const TF_SECONDS = { '1s': 1, '1m': 60, '5m': 300, '10m': 600, '15m': 900, '30m': 1800, '1h': 3600 };
+export const TF_NAME = {
+  '1s': '1-second', '1m': '1-minute', '5m': '5-minute', '10m': '10-minute', '15m': '15-minute', '30m': '30-minute', '1h': '1-hour',
+};
+/** One-second bars are stored and studied apart from the one-minute bars the other timeframes are built from. */
+export const baseOf = (timeframes) => ((timeframes || []).includes('1s') ? '1s' : '1m');
 
 /** Background jobs of the three long steps, as the server names them. */
 export const JOB_KIND = { analysis: 'study', training: 'patterns', strategy: 'strategy' };
@@ -14,8 +19,14 @@ export const SIDE = {
 
 /** A number of bars as clock time: 30 min, 6 h, 2 days. */
 export function barsToTime(timeframe, bars) {
-  const minutes = (TF_MINUTES[timeframe] || 0) * bars;
-  if (minutes < 120) return `${minutes} min`;
+  return secondsToTime((TF_SECONDS[timeframe] || 0) * bars);
+}
+
+/** A number of seconds as clock time: 12 s, 5 min, 2 h. */
+export function secondsToTime(seconds) {
+  if (seconds < 120 && seconds % 60 !== 0) return `${seconds} s`;
+  const minutes = seconds / 60;
+  if (minutes < 120) return `${Number(minutes.toFixed(1))} min`;
   if (minutes < 48 * 60) return `${Number((minutes / 60).toFixed(1))} h`;
   return `${Number((minutes / 1440).toFixed(1))} days`;
 }
@@ -37,15 +48,21 @@ export function coinsText(coins, show = 3) {
 export const times = (value, digits = 2) => (Number.isFinite(value) ? `${Number(value.toFixed(digits))}×` : '–');
 
 /**
- * When a trade is entered after the impact bar closed. The study fixes it and every later step
- * uses it; a study saved before it could be chosen entered a minute after the close.
+ * When a trade is entered after the impact bar closed, in seconds. The study fixes it and every
+ * later step uses it. `item` is the settings or the list entry of a study, training or strategy:
+ * older ones give the delay in minutes, and the oldest (a minute after the close) not at all.
  */
-const delayOf = (minutes) => (Number.isFinite(minutes) ? minutes : 1);
-export const entryShort = (minutes) => (delayOf(minutes) === 0 ? 'at the close' : `${delayOf(minutes)} min after`);
-export function entryText(minutes) {
-  const delay = delayOf(minutes);
+export function entryDelay(item) {
+  if (Number.isFinite(item?.delay_seconds)) return item.delay_seconds;
+  return 60 * (Number.isFinite(item?.delay_minutes) ? item.delay_minutes : 1);
+}
+export const entryShort = (item) => (entryDelay(item) === 0 ? 'at the close' : `${secondsToTime(entryDelay(item))} after`);
+export function entryText(item) {
+  const delay = entryDelay(item);
   if (delay === 0) return 'at the close of the bar';
-  return delay === 1 ? 'a minute after the bar closes' : `${delay} minutes after the bar closes`;
+  if (delay === 60) return 'a minute after the bar closes';
+  if (delay === 1) return 'a second after the bar closes';
+  return delay % 60 === 0 ? `${delay / 60} minutes after the bar closes` : `${delay} seconds after the bar closes`;
 }
 
 /** Key of a pattern on a timeframe, used to remember which ones are chosen for the backtest. */

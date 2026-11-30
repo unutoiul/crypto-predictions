@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Autocomplete, Box, Button, Checkbox, Chip, CircularProgress, TableCell, TableRow, TextField, Typography } from '@mui/material';
+import {
+  Alert, Autocomplete, Box, Button, Checkbox, Chip, CircularProgress, TableCell, TableRow, TextField, ToggleButton,
+  ToggleButtonGroup, Typography,
+} from '@mui/material';
 import DeleteIcon from '@mui/icons-material/Delete';
 import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
 import RefreshIcon from '@mui/icons-material/Refresh';
@@ -19,8 +22,14 @@ const DAY_MS = 86400000;
 const MAX = 'max';
 const PRESETS = [{ label: '6 months', days: 182 }, { label: '1 year', days: 365 }, { label: '2 years', days: 730 },
   { label: '4 years', days: 1461 }, { label: 'Max: since each coin was listed', days: MAX }];
-const SECONDS_PER_FILE = 1.2;     // one coin-month from the Binance archive, four at a time
-const MB_PER_FILE = 1.2;          // one coin-month on disk
+// one coin-month from the Binance archive: seconds to fetch and megabytes on disk, by bar length
+// (one-second bars: 93 MB to fetch for Bitcoin, about 24 MB for a thinly traded coin)
+const PER_FILE = { '1m': { seconds: 1.2, mb: 1.2 }, '1s': { seconds: 25, mb: 30 } };
+const BAR_LENGTHS = [
+  { value: '1m', label: 'One-minute bars', note: 'for the 1m, 5m, 10m and 15m timeframes' },
+  { value: '1s', label: 'One-second bars', note: 'for the 1s timeframe: sixty times the data, a month or two at a time' },
+];
+const barWord = (interval) => (interval === '1s' ? 'one-second' : 'one-minute');
 const EARLIEST = '2017-01-01';    // before Binance's first USDT pairs
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 const monthsBetween = (from, to) => Math.max(1, Math.round((new Date(to) - new Date(from)) / (30.44 * DAY_MS)));
@@ -39,6 +48,8 @@ function PipelineData({ onAddLog }) {
   const { options, refreshOptions } = usePipeline();
   const [coins, setCoins] = useState(null);
   const [days, setDays] = useState(null);
+  const [interval, setBarLength] = useState('1m');   // which bars are downloaded and listed: one-minute or one-second
+  const [range, setRange] = useState(null);          // one-second bars are fetched for chosen dates, not "two years back"
   const [jobId, setJobId] = useState(null);
   const [error, setError] = useState('');
   const [listings, setListings] = useState({});
@@ -51,7 +62,7 @@ function PipelineData({ onAddLog }) {
     setDeleting(true);
     setError('');
     try {
-      const out = await api.pipelineDeleteStored(doomed);
+      const out = await api.pipelineDeleteStored(doomed, interval);
       const gone = out.removed.filter((item) => item.months > 0).map((item) => item.symbol);
       log(`Deleted the stored bars of ${gone.join(', ') || 'nothing'} (${out.freed_mb} MB freed)`, 'success');
       setDoomed([]);
@@ -111,29 +122,33 @@ function PipelineData({ onAddLog }) {
   }, [span, missingListings.join(',')]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!options) return <SectionCard title={TITLE}><Loading /></SectionCard>;
-  const sizeOf = (symbol) => options.stored.find((row) => row.symbol === symbol)?.size_mb || 0;
-  const totalMb = options.stored.reduce((total, row) => total + (row.size_mb || 0), 0);
+  const seconds = interval === '1s';
+  const storedRows = seconds ? (options.stored_seconds || []) : options.stored;
+  const sizeOf = (symbol) => storedRows.find((row) => row.symbol === symbol)?.size_mb || 0;
+  const totalMb = storedRows.reduce((total, row) => total + (row.size_mb || 0), 0);
   const doomedMb = doomed.reduce((total, symbol) => total + sizeOf(symbol), 0);
 
-  const end = isoDay(Date.now() - DAY_MS);
-  const isMax = span === MAX;
-  const start = isMax ? EARLIEST : isoDay(Date.now() - span * DAY_MS);
+  const yesterday = isoDay(Date.now() - DAY_MS);
+  const end = seconds ? (range?.end || yesterday) : yesterday;
+  const isMax = !seconds && span === MAX;
+  const start = seconds ? (range?.start || isoDay(Date.now() - 31 * DAY_MS)) : (isMax ? EARLIEST : isoDay(Date.now() - span * DAY_MS));
+  const validRange = !seconds || (start <= end && end <= yesterday);
   const firstDay = (symbol) => (isMax ? listings[symbol] : (listings[symbol] && listings[symbol] > start ? listings[symbol] : start));
   const ready = !isMax || missingListings.length === 0;
   const unlisted = isMax ? symbols.filter((symbol) => symbol in listings && listings[symbol] === null) : [];
   const files = symbols.reduce((total, symbol) => total + (firstDay(symbol) ? monthsBetween(firstDay(symbol), end) : 0), 0);
-  const minutes = Math.max(1, Math.round((files * SECONDS_PER_FILE) / 60));
-  const sizeGb = (files * MB_PER_FILE) / 1024;
+  const minutes = Math.max(1, Math.round((files * PER_FILE[interval].seconds) / 60));
+  const sizeGb = (files * PER_FILE[interval].mb) / 1024;
   const oldest = isMax ? symbols.filter((symbol) => listings[symbol]).sort((a, b) => listings[a].localeCompare(listings[b])) : [];
 
   const download = async () => {
     setError('');
     try {
-      const started = await api.startDownload({ symbols, start, end, from_listing: isMax });
+      const started = await api.startDownload({ symbols, start, end, from_listing: isMax, interval });
       setJobId(started.id);
       log(isMax
         ? `Downloading one-minute bars for ${symbols.length} coins, each from its listing day to ${end}`
-        : `Downloading one-minute bars for ${symbols.length} coins, ${start} to ${end}`);
+        : `Downloading ${barWord(interval)} bars for ${symbols.length} coins, ${start} to ${end}`);
     } catch (e) {
       setError(e.message);
     }
@@ -142,8 +157,17 @@ function PipelineData({ onAddLog }) {
   return (
     <SectionCard
       title={TITLE}
-      subtitle={`One-minute bars of ${leader} and the coins you want to study, from the Binance public archive (checksums verified). The Analysis, Training and Backtest tabs use them as they are (1m) and build their 5-minute to 1-hour bars from them.`}
+      subtitle={`Bars of ${leader} and the coins you want to study, from the Binance public archive (checksums verified). One-minute bars are what the 1m, 5m, 10m and 15m timeframes are built from. The 1s timeframe needs one-second bars, which are downloaded and stored apart.`}
     >
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2, mb: 2 }}>
+        <ToggleButtonGroup size="small" exclusive value={interval} aria-label="Bar length to download and list"
+          onChange={(event, value) => { if (value) { setBarLength(value); setDoomed([]); setConfirming(false); } }}>
+          {BAR_LENGTHS.map((choice) => (
+            <ToggleButton key={choice.value} value={choice.value} sx={{ px: 2, textTransform: 'none' }}>{choice.label}</ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+        <Typography variant="body2" color="text.secondary">{BAR_LENGTHS.find((choice) => choice.value === interval).note}</Typography>
+      </Box>
       <Autocomplete multiple freeSolo size="small" options={offered} value={chosen} sx={{ mb: 2 }} limitTags={MAX_CHIPS}
         groupBy={ranked.length ? (symbol) => tierGroup(liquidity.get(symbol)) : undefined}
         onChange={(event, value) => setCoins([...new Set(value.map((v) => v.trim().toUpperCase()).filter((v) => v && v !== leader))])}
@@ -181,14 +205,26 @@ function PipelineData({ onAddLog }) {
         </Box>
       )}
 
-      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 2 }}>
-        <Typography variant="body2" color="text.secondary">How far back:</Typography>
-        {PRESETS.map((preset) => (
-          <Chip key={preset.label} label={preset.label} color={span === preset.days ? 'primary' : 'default'}
-            variant={span === preset.days ? 'filled' : 'outlined'} aria-pressed={span === preset.days}
-            onClick={() => setDays(preset.days)} />
-        ))}
-      </Box>
+      {seconds ? (
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 2 }}>
+          <TextField size="small" type="date" label="From" value={start} sx={{ width: 170 }} InputLabelProps={{ shrink: true }}
+            inputProps={{ max: yesterday }} onChange={(e) => setRange({ start: e.target.value, end })} />
+          <TextField size="small" type="date" label="To" value={end} sx={{ width: 170 }} InputLabelProps={{ shrink: true }}
+            inputProps={{ max: yesterday }} onChange={(e) => setRange({ start, end: e.target.value })} />
+          <Typography variant="body2" color="text.secondary">
+            A study with 1-second bars covers {options.limits?.one_second_days ?? 62} days at most: download the weeks you want to study.
+          </Typography>
+        </Box>
+      ) : (
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5, mb: 2 }}>
+          <Typography variant="body2" color="text.secondary">How far back:</Typography>
+          {PRESETS.map((preset) => (
+            <Chip key={preset.label} label={preset.label} color={span === preset.days ? 'primary' : 'default'}
+              variant={span === preset.days ? 'filled' : 'outlined'} aria-pressed={span === preset.days}
+              onClick={() => setDays(preset.days)} />
+          ))}
+        </Box>
+      )}
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         {!ready && 'Asking Binance when each coin was listed…'}
         {ready && isMax && oldest.length > 0 && (
@@ -207,22 +243,23 @@ function PipelineData({ onAddLog }) {
           period of up to two or three years at a time.
         </Alert>
       )}
-      <Button variant="contained" onClick={download} disabled={busy || chosen.length === 0 || !ready}
+      <Button variant="contained" onClick={download} disabled={busy || chosen.length === 0 || !ready || !validRange}
         startIcon={busy ? <CircularProgress size={18} color="inherit" /> : <CloudDownloadIcon />}>
-        {busy ? 'Downloading…' : 'Download'}
+        {busy ? 'Downloading…' : `Download ${barWord(interval)} bars`}
       </Button>
       <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1 }}>
-        Training keeps the first four months for learning only and tests on the rest month by month, so a year is a
-        sensible minimum and two years test better.
+        {seconds
+          ? 'A month or two of seconds is tested week by week: the first 40% of the period only trains, the rest is tested one week at a time.'
+          : 'Training keeps the first four months for learning only and tests on the rest month by month, so a year is a sensible minimum and two years test better.'}
       </Typography>
       {error && <Alert severity="error" sx={{ mt: 2 }} onClose={() => setError('')}>{error}</Alert>}
       <JobProgress job={job} />
 
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1, mt: 3 }}>
-        <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>What is stored</Typography>
-        {options.stored.length > 0 && (
+        <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>What is stored: {barWord(interval)} bars</Typography>
+        {storedRows.length > 0 && (
           <Typography variant="body2" color="text.secondary">
-            {options.stored.length} coins · {totalMb >= 1000 ? `${(totalMb / 1000).toFixed(1)} GB` : `${Math.round(totalMb)} MB`} on disk
+            {storedRows.length} coins · {totalMb >= 1000 ? `${(totalMb / 1000).toFixed(1)} GB` : `${Math.round(totalMb)} MB`} on disk
           </Typography>
         )}
         <Button size="small" color="error" startIcon={<DeleteIcon />} disabled={doomed.length === 0 || busy || deleting}
@@ -231,8 +268,9 @@ function PipelineData({ onAddLog }) {
         </Button>
       </Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        Every coin that has one-minute bars stored. The Analysis tab can study any of them. Tick coins to delete
-        their bars.
+        Every coin that has {barWord(interval)} bars stored. The Analysis tab can study any of them
+        {seconds ? ' on the 1s timeframe, and on the longer ones together with it' : ' on the 1m, 5m, 10m and 15m timeframes'}.
+        Tick coins to delete their bars.
       </Typography>
       {confirming && doomed.length > 0 && (
         <Alert severity="warning" sx={{ mb: 1.5 }}
@@ -243,20 +281,22 @@ function PipelineData({ onAddLog }) {
               <Button color="inherit" size="small" onClick={() => setConfirming(false)} disabled={deleting}>Keep</Button>
             </>
           )}>
-          Delete the stored one-minute bars of {doomed.join(', ')} ({doomedMb >= 1000 ? `${(doomedMb / 1000).toFixed(1)} GB` : `${Math.round(doomedMb)} MB`})?
+          Delete the stored {barWord(interval)} bars of {doomed.join(', ')} ({doomedMb >= 1000 ? `${(doomedMb / 1000).toFixed(1)} GB` : `${Math.round(doomedMb)} MB`})?
           {doomed.includes(leader) && ` Without ${leader}, no study can run until it is downloaded again.`}
           {' '}Saved studies, trainings and strategies stay; a new study, training or backtest of these coins needs
           them downloaded again.
         </Alert>
       )}
-      {options.stored.length === 0 ? (
-        <Typography variant="body2" color="text.secondary">Nothing is stored yet.</Typography>
+      {storedRows.length === 0 ? (
+        <Typography variant="body2" color="text.secondary">
+          {seconds ? 'No one-second bars are stored yet. Choose coins and dates above and download them.' : 'Nothing is stored yet.'}
+        </Typography>
       ) : (
         <DataTable columns={[{ label: '', align: 'left' }, { label: 'Coin', align: 'left' },
           ranked.length > 0 && { label: 'Liquidity today', align: 'left' },
-          { label: 'From', align: 'left' }, { label: 'To', align: 'left' }, 'Months', 'One-minute bars', 'On disk']}
+          { label: 'From', align: 'left' }, { label: 'To', align: 'left' }, 'Months', seconds ? 'One-second bars' : 'One-minute bars', 'On disk']}
           maxHeight={360}>
-          {options.stored.map((row) => (
+          {storedRows.map((row) => (
             <TableRow key={row.symbol} hover selected={doomed.includes(row.symbol)} sx={{ cursor: 'pointer' }}
               onClick={() => { setConfirming(false); setDoomed((current) => (current.includes(row.symbol)
                 ? current.filter((s) => s !== row.symbol) : [...current, row.symbol])); }}>

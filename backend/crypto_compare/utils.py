@@ -26,9 +26,9 @@ def data_dir() -> Path:
     return Path(os.getenv("CC_DATA_DIR") or BACKEND_DIR / "data")
 
 
-def store_dir() -> Path:
-    """Parquet store with one sub-folder per symbol."""
-    return data_dir() / "binance_spot_1m"
+def store_dir(interval: str = "1m") -> Path:
+    """Parquet store of one bar length ("1m" or "1s"), with one sub-folder per symbol."""
+    return data_dir() / f"binance_spot_{interval}"
 
 
 def reports_dir() -> Path:

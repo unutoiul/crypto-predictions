@@ -21,11 +21,10 @@ import numpy as np
 import pandas as pd
 
 from ..utils import MS_PER_DAY, MS_PER_MINUTE, ms_to_iso
-from . import stats
 from .analysis import MIN_EVENT_BARS
 from .bars import load_market
-from .events import WARMUP, impact_scores, typical_move
-from .training import MIN_TRAIN_CASES, fold_windows, outcome_wait_ms
+from .events import WARMUP, entry_delay_seconds, impact_scores, spread_of, typical_move
+from .training import MIN_TRAIN_CASES, fold_windows, outcome_wait_ms, test_plan
 
 GRID = [k / 10 for k in range(10, 101)]     # 1.0x to 10.0x in tenths: the thresholds a study accepts
 
@@ -44,8 +43,9 @@ def impacts(settings: dict[str, Any], defaults: dict[str, Any], *, data_store: P
     """
     leader, coins = settings["leader"], len(settings["coins"])
     market = load_market([leader], settings["start"], settings["end"], settings["timeframes"], store=data_store)
-    windows = fold_windows(market.start_ms, market.end_ms, min_train_days=int(defaults["min_train_days"]),
-                           test_days=int(defaults["test_days"]))
+    plan = test_plan(market.start_ms, market.end_ms, defaults)       # weeks instead of months for a short history
+    windows = fold_windows(market.start_ms, market.end_ms, min_train_days=plan["min_train_days"],
+                           test_days=plan["test_days"])
     grid = np.asarray(GRID)
     timeframes: dict[str, dict[str, Any]] = {}
     for tf in settings["timeframes"]:
@@ -57,14 +57,14 @@ def impacts(settings: dict[str, Any], defaults: dict[str, Any], *, data_store: P
         if bars.n_bars < WARMUP + MIN_EVENT_BARS or not seen.any():
             timeframes[tf] = {"too_short": True, "bars": bars.n_bars, "bars_needed": WARMUP + MIN_EVENT_BARS}
             continue
-        closed = bars.ts[seen] + bars.minutes * MS_PER_MINUTE        # when a bar is known, as for the cases
+        closed = bars.ts[seen] + bars.step_ms                        # when a bar is known, as for the cases
         level = np.searchsorted(grid, size[seen], side="right")
         # the largest move of every day: a day counts for a threshold when one of its bars reaches it
         day = closed // MS_PER_DAY
         first = np.flatnonzero(np.r_[True, day[1:] != day[:-1]])
         day_level, day_start = np.maximum.reduceat(level, first), closed[first]
 
-        wait = outcome_wait_ms(tf, settings.get("delay_minutes", 0))
+        wait = outcome_wait_ms(tf, entry_delay_seconds(settings))
         scored = np.zeros(len(grid), dtype=np.int64)
         days = np.zeros(len(grid), dtype=np.int64)
         for lo, hi in windows:
@@ -77,15 +77,15 @@ def impacts(settings: dict[str, Any], defaults: dict[str, Any], *, data_store: P
 
         usable = bars.n_bars - WARMUP
         timeframes[tf] = {
-            "bars": int(usable), "days": usable * bars.minutes / 1440.0,
-            "typical_move": float(np.nanmedian(typical_move(pd.DataFrame(move))[0].to_numpy())),
+            "bars": int(usable), "days": usable * bars.step_ms / MS_PER_DAY,
+            "typical_move": float(np.nanmedian(typical_move(pd.DataFrame(move), spread=spread_of(tf))[0].to_numpy())),
             "impacts": _reached(level).tolist(),
             "scored_cases": (coins * scored).tolist(), "scored_days": days.tolist(),
         }
     return {
         "leader": leader, "coins": coins, "start": settings["start"],
         "end": ms_to_iso(market.end_ms - MS_PER_MINUTE)[:10], "grid": GRID,
-        "min_train_days": int(defaults["min_train_days"]), "test_months": len(windows),
-        "rules": {"min_train_cases": MIN_TRAIN_CASES, "min_days": stats.MIN_DAYS},
+        "min_train_days": plan["min_train_days"], "test_days": plan["test_days"], "test_months": len(windows),
+        "rules": {"min_train_cases": MIN_TRAIN_CASES, "min_days": plan["min_days"]},
         "timeframes": timeframes,
     }

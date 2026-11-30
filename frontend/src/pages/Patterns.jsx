@@ -33,7 +33,7 @@ const COLUMNS = [
   { label: 'Period', align: 'left', render: (row) => `${row.start} → ${row.end}` },
   { label: 'Bars', align: 'left', render: (row) => (row.timeframes || []).join(', ') },
   { label: 'Impact from', render: (row) => times(row.threshold) },
-  { label: 'Entry', align: 'left', render: (row) => entryShort(row.delay_minutes) },
+  { label: 'Entry', align: 'left', render: (row) => entryShort(row) },
   { label: 'Cost', render: (row) => pct(row.cost_bps / 1e4, 2, false) },
   { label: 'Model skill', render: (row) => skillRange(row.auc) },
   { label: 'Patterns that paid', render: (row) => `${row.edges} of ${row.patterns}` },
@@ -47,7 +47,7 @@ const COLUMNS = [
 
 const HELP = {
   held: { meaning: 'How long every trade of the test is held: the same number of bars on every timeframe, so much shorter on fast bars.',
-    example: '12 bars are 12 minutes on 1-minute bars and 12 hours on 1-hour bars.' },
+    example: '12 bars are 12 seconds on 1-second bars and 3 hours on 15-minute bars.' },
   typical: { meaning: 'The size of move a coin typically makes while the trade is open, up or down.',
     example: '±0.09% means a coin at $100 is usually within 9 cents of the entry when the trade closes.' },
   costShare: { meaning: 'The round-trip cost divided by the typical move over the trade. Above 1, the cost is larger than the move the trade is trying to catch.',
@@ -73,7 +73,7 @@ function TimeframesCompared({ training }) {
   return (
     <>
       <SectionTitle title="Timeframes compared"
-        note={`Every trade of the test is entered ${entryText(settings.delay_minutes)}, held ${rules.ref_horizon} bars and charged ${pct(cost, 2, false)}. The same cost weighs much more on fast bars, where a trade has minutes to move.`} />
+        note={`Every trade of the test is entered ${entryText(settings)}, held ${rules.ref_horizon} bars and charged ${pct(cost, 2, false)}. The same cost weighs much more on fast bars, where a trade has minutes to move.`} />
       {rows.length > 1 && cost > 0 && share(fast) > 1 && (
         <Alert severity="info" sx={{ mb: 1 }}>
           On {fast.tf} bars a trade lasts {barsToTime(fast.tf, rules.ref_horizon)} and a coin typically moves
@@ -121,6 +121,7 @@ function TrainingReport({ training, picks, onPicks, onBacktest }) {
   const open = rows.find((row) => row.id === openId) || rows[0];
   const paid = all.filter((row) => row.oos.edge);
   const best = all[0];
+  const weekly = (training.settings.test_days || 30) < 28;       // a month or two of data is tested week by week
   const { summary, rules, settings } = training;
   const cost = settings.cost_bps / 1e4;
   const shownModel = tfs.includes(modelTf) ? modelTf : tfs[0];
@@ -131,7 +132,7 @@ function TrainingReport({ training, picks, onPicks, onBacktest }) {
     <>
       <SectionCard
         title="Patterns, best first"
-        subtitle={`Each pattern was traded on ${training.data.test_months} test months it had not been fitted to: in the direction that paid before the month began, entered ${entryText(settings.delay_minutes)}, held ${rules.ref_horizon} bars, with ${pct(cost, 2, false)} taken off for costs. Tick the ones to carry into the backtest.`}
+        subtitle={`Each pattern was traded on ${training.data.test_months} test months it had not been fitted to: in the direction that paid before the month began, entered ${entryText(settings)}, held ${rules.ref_horizon} bars, with ${pct(cost, 2, false)} taken off for costs. Tick the ones to carry into the backtest.`}
         actions={(
           <Button variant="contained" endIcon={<ArrowForwardIcon />} onClick={onBacktest} disabled={picks.length === 0}
             sx={{ textTransform: 'none' }}>
@@ -151,6 +152,14 @@ function TrainingReport({ training, picks, onPicks, onBacktest }) {
               : `The best, “${best.label}” on ${best.timeframe} bars, returned ${pct(best.oos.net, 2)} a trade after costs with a reliability of ${num(best.oos.t_stat, 1)}; ${rules.t_min} is required. A pattern has a tested edge when it pays at least half the cost again per trade, by that margin, in ${Math.round(rules.months_positive_min * 100)}% of the test months.`}
           </Typography>
         </Alert>
+        {weekly && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            This history is too short to test month by month, so it was tested week by week: the first{' '}
+            {settings.min_train_days} days only train, then each week is scored with what was known before it began.
+            Where the tables say “month”, read “week”. An edge here needs trades on at least {rules.min_days} days
+            and rests on {training.data.test_months} test week{training.data.test_months === 1 ? '' : 's'}: treat it as a first look, not a proof.
+          </Alert>
+        )}
         <TileRow tiles={[
           { label: 'Cases', value: intFmt(summary.cases), note: `${settings.coins.length} coins, ${tfs.join(', ')} bars` },
           { label: 'Test months', value: training.data.test_months, note: `after ${settings.min_train_days} days that only train` },
@@ -177,7 +186,7 @@ function TrainingReport({ training, picks, onPicks, onBacktest }) {
 
       {open && (
         <SectionCard title={`${open.timeframe} bars: ${open.label}`} subtitle="The pattern selected in the table above.">
-          <PatternDetail row={open} rules={rules} costBps={settings.cost_bps} delay={settings.delay_minutes} />
+          <PatternDetail row={open} rules={rules} costBps={settings.cost_bps} delay={settings} />
         </SectionCard>
       )}
 
@@ -241,7 +250,7 @@ function Patterns({ onAddLog, onNavigate }) {
               <Select labelId="training-study" label="Study" value={study?.id || ''} onChange={(e) => select('analysis', e.target.value)}>
                 {studies.map((item) => (
                   <MenuItem key={item.id} value={item.id}>
-                    {idTime(item.id)} · {coinsText(item.coins, 2)} · {(item.timeframes || []).join(', ')} · impacts from {times(item.threshold)} · entry {entryShort(item.delay_minutes)}
+                    {idTime(item.id)} · {coinsText(item.coins, 2)} · {(item.timeframes || []).join(', ')} · impacts from {times(item.threshold)} · entry {entryShort(item)}
                   </MenuItem>
                 ))}
               </Select>

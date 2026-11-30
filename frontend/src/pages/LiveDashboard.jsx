@@ -8,7 +8,7 @@ import api from '../services/api';
 import { useLiveSignals } from '../hooks/useLiveSignals';
 import { usePipeline, usePipelineDocument } from '../hooks/usePipeline';
 import { intFmt, pct, utcDateTime } from '../utils/format';
-import { TF_MINUTES, entryText, idTime } from '../utils/pipeline';
+import { TF_SECONDS, entryText, idTime } from '../utils/pipeline';
 import Loading from '../components/common/Loading';
 import PageHeader from '../components/common/PageHeader';
 import SectionCard from '../components/common/SectionCard';
@@ -41,11 +41,11 @@ function Signals({ connected, onNavigate, onContext }) {
 
   const built = useMemo(() => (strategy ? strategy.items.filter((item) => item.status === 'ok') : []), [strategy]);
   const available = useMemo(
-    () => Object.keys(TF_MINUTES).filter((tf) => built.some((item) => item.timeframe === tf)), [built]
+    () => Object.keys(TF_SECONDS).filter((tf) => tf !== '1s' && built.some((item) => item.timeframe === tf)), [built]
   );
   const watched = available.filter((tf) => !off.includes(tf));
   // timeframes that were studied and trained but have no pattern in this strategy: they cannot give a signal here
-  const missing = (chain.training?.timeframes || []).filter((tf) => !available.includes(tf));
+  const missing = (chain.training?.timeframes || []).filter((tf) => tf !== '1s' && !available.includes(tf));
   const { live, error, loading, refresh } = useLiveSignals(connected && watched.length ? selected.strategy : '', watched);
 
   const signals = live ? live.signals.filter((signal) => showAll || signal.passes) : [];
@@ -122,6 +122,15 @@ function Signals({ connected, onNavigate, onContext }) {
               : `None of this strategy's ${built.length} patterns has a tested edge. The signals below show what it would do; ${best ? `on months not seen, the best pattern made ${pct(best.oos.net, 2)} a trade after costs` : 'in the test no month was worth trading any of them'}. Read them as a monitor, not as recommendations.`}
           </Alert>
         )}
+        {strategy && built.some((item) => item.timeframe === '1s') && (
+          <Alert severity="info" sx={{ mt: 2 }}
+            action={<Button color="inherit" size="small" onClick={() => onNavigate('/backtest')}>Open its backtest</Button>}>
+            The 1-second patterns of this strategy are not watched here. A signal on a one-second bar is over before
+            a screen that asks the exchange every twenty seconds can show it: it needs a program on a streaming
+            price feed. What those patterns did is in the Backtest tab.
+            {available.length === 0 && ' This strategy has no other timeframe, so there is nothing to watch.'}
+          </Alert>
+        )}
         {strategy && built.length === 0 && (
           <Alert severity="warning" sx={{ mt: 2 }}>No pattern of this strategy could be built, so it has nothing to watch.</Alert>
         )}
@@ -164,7 +173,7 @@ function Signals({ connected, onNavigate, onContext }) {
           <ImpactBoard timeframes={live.timeframes} leader={live.leader} />
 
           <SectionCard title="Earlier signals"
-            subtitle={`Signals of the last 96 bars of each timeframe, followed bar by bar as the backtest traded them: entered ${entryText(strategy?.settings.delay_minutes)}, one trade of a pattern per coin at a time. A stop and a target touched in the same bar count as the stop.`}>
+            subtitle={`Signals of the last 96 bars of each timeframe, followed bar by bar as the backtest traded them: entered ${entryText(strategy?.settings)}, one trade of a pattern per coin at a time. A stop and a target touched in the same bar count as the stop.`}>
             {live.recent.closed > 0 && (
               <Typography variant="body2" sx={{ mb: 1.5 }}>
                 {intFmt(live.recent.closed)} have finished: {intFmt(live.recent.wins)} made money, {pct(live.recent.net, 2)} a

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert, Grid, TableCell, TableRow, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import { intFmt, num, pct } from '../../utils/format';
-import { TF_NAME, entryText, times } from '../../utils/pipeline';
+import { TF_NAME, entryDelay, entryText, secondsToTime, times } from '../../utils/pipeline';
 import DataTable from '../common/DataTable';
 import SectionCard from '../common/SectionCard';
 import SectionTitle from '../common/SectionTitle';
@@ -16,13 +16,15 @@ const RESPONSES = [
 const DIGITS = 3;      // these moves are hundredths of a percent: two decimals would show them all as zero
 const known = (value) => value !== null && value !== undefined;
 const share = (stats) => (stats.leader_same_bar ? stats.same_bar / stats.leader_same_bar : NaN);
-const minuteLabel = (minutes) => `${minutes} min after`;
+const afterLabel = (seconds) => `${secondsToTime(seconds)} after`;
+/** The seconds after the close at which the move was read; studies saved before one-second bars give minutes. */
+const readAt = (fast) => fast.seconds || fast.minutes.map((minutes) => minutes * 60);
 const HELP = {
   inBar: { meaning: 'How much of Bitcoin’s move the coins made inside the impact bar itself.',
     example: '1.2× means the coins moved 1.2% in a bar in which Bitcoin moved 1%.' },
   after: { meaning: 'How much further the coins went in Bitcoin’s direction after the impact bar closed, measured from the close itself.',
-    example: '+0.005% one minute after: a coin at $100 was half a cent further Bitcoin’s way.' },
-  reliability: { meaning: 'How many times larger the first-minute move is than its own uncertainty, with all cases of a day counted as one.',
+    example: '+0.005% after: a coin at $100 was half a cent further Bitcoin’s way by then.' },
+  reliability: { meaning: 'How many times larger the first move after the close is than its own uncertainty, with all cases of a day counted as one.',
     example: 'At 1 it could be luck. From 3 it is hard to explain by chance.' },
 };
 
@@ -37,22 +39,24 @@ function reading(study, tf, costBps) {
   const { all, responses } = fast;
   const [first, behind] = [all.moves[0], responses.lagging.moves[0]];
   const last = all.moves[all.moves.length - 1];
-  const delay = study.settings.delay_minutes;
+  const delay = entryDelay(study.settings);
+  const at = readAt(fast);
+  const [firstAt, lastAt] = [secondsToTime(at[0]), secondsToTime(at[at.length - 1])];
   const cost = known(costBps) ? costBps / 1e4 : null;
   const largest = Math.max(...RESPONSES.map(({ key }) => Math.abs(responses[key].moves[0] ?? 0)), Math.abs(first ?? 0));
   const inBar = share(all);
   const lines = [
     `On ${TF_NAME[tf]} bars the coins had made ${times(inBar)} of Bitcoin’s move by the time the impact bar closed${inBar >= 0.9 ? ': the following happens inside the bar itself.' : ': part of their answer was still to come.'}`,
-    `In the minute after the bar closed they went a further ${pct(first, DIGITS)} Bitcoin’s way; the coins that had lagged behind in the bar, ${pct(behind, DIGITS)}.`
-      + ` Five minutes after the close the total was ${pct(last, DIGITS)}.`,
+    `In the first ${firstAt} after the bar closed they went a further ${pct(first, DIGITS)} Bitcoin’s way; the coins that had lagged behind in the bar, ${pct(behind, DIGITS)}.`
+      + ` ${lastAt} after the close the total was ${pct(last, DIGITS)}.`,
   ];
   if (cost) {
-    lines.push(`A round trip costs about ${pct(cost, 2, false)}: ${largest > 0 ? `${Math.round(cost / largest)} times` : 'far more than'} the largest first-minute move in the table below.`
+    lines.push(`A round trip costs about ${pct(cost, 2, false)}: ${largest > 0 ? `${Math.round(cost / largest)} times` : 'far more than'} the largest first move in the table below.`
       + ' That is why a pattern on fast bars can be real and still not pay.');
   }
   lines.push(delay === 0
-    ? 'This study enters at the close of the bar, so the first minute is inside its trades.'
-    : `This study enters ${entryText(delay)}, so the move before that is not in its trades: the “${minuteLabel(delay)}” column is what the entry gives away.`);
+    ? 'This study enters at the close of the bar, so all of this is inside its trades.'
+    : `This study enters ${entryText(study.settings)}, so the move before that is not in its trades${at.includes(delay) ? `: the “${afterLabel(delay)}” column is what the entry gives away.` : '.'}`);
   return lines;
 }
 
@@ -74,16 +78,16 @@ function FollowSpeed({ study, costBps }) {
       </SectionCard>
     );
   }
-  const { minutes } = study.timeframes[tfs[0]].fast;
+  const minutes = readAt(study.timeframes[tfs[0]].fast);
   const info = study.timeframes[tf];
   const coins = study.settings.coins.filter((coin) => info.coins[coin]?.fast?.n)
     .sort((a, b) => (info.coins[b].fast.moves[0] ?? -1) - (info.coins[a].fast.moves[0] ?? -1));
-  const afterColumns = minutes.map((m) => ({ label: minuteLabel(m), align: 'right', help: HELP.after }));
-  const reliabilityColumn = { label: 'Reliability, first minute', align: 'right', help: HELP.reliability };
+  const afterColumns = minutes.map((m) => ({ label: afterLabel(m), align: 'right', help: HELP.after }));
+  const reliabilityColumn = { label: `Reliability, first ${secondsToTime(minutes[0])}`, align: 'right', help: HELP.reliability };
 
   return (
     <SectionCard title="How fast the coins follow Bitcoin"
-      subtitle="What the coins had done by the time the impact bar closed, and how much further they went in Bitcoin’s direction in the minutes after. Measured from the close of the bar itself, so no entry delay is in these numbers."
+      subtitle="What the coins had done by the time the impact bar closed, and how much further they went in Bitcoin’s direction right after. Measured from the close of the bar itself, so no entry delay is in these numbers."
       actions={(
         <ToggleButtonGroup size="small" exclusive value={tf} onChange={(event, value) => value && setChoice(value)}
           aria-label="Bars shown in the two lower tables">

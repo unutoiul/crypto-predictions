@@ -54,12 +54,15 @@ def isotonic(values: np.ndarray, weights: np.ndarray) -> np.ndarray:
     return np.repeat(level, size)
 
 
-def trade_summary(net: np.ndarray, time_ms: np.ndarray, fold: np.ndarray, *, cost: float) -> dict[str, Any]:
+def trade_summary(net: np.ndarray, time_ms: np.ndarray, fold: np.ndarray, *, cost: float,
+                  min_days: int | None = None) -> dict[str, Any]:
     """What a list of trades returned after costs, and how reliably.
 
     ``edge`` is true only when the trades paid with room to spare, by a wide statistical
-    margin, in most test months and over enough days.
+    margin, in most test months and over enough days (``min_days``; ``MIN_DAYS`` unless a
+    short history is tested week by week).
     """
+    min_days = MIN_DAYS if min_days is None else int(min_days)
     net = np.asarray(net, dtype=np.float64)
     n = int(len(net))
     out: dict[str, Any] = {"n": n, "net": None, "win_rate": None, "t_stat": 0.0, "days": 0, "months": 0,
@@ -75,7 +78,7 @@ def trade_summary(net: np.ndarray, time_ms: np.ndarray, fold: np.ndarray, *, cos
         net=float(net.mean()), win_rate=float((net > 0).mean()), t_stat=t_stat, days=days,
         months=len(months), months_positive=share,
         edge=bool(net.mean() >= MARGIN * cost and t_stat >= T_MIN and (share or 0.0) >= MONTHS_POSITIVE_MIN
-                  and days >= MIN_DAYS),
+                  and days >= min_days),
     )
     return out
 

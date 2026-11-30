@@ -1,4 +1,7 @@
-"""Binance spot 1-minute klines: download, Parquet storage, loading, deletion.
+"""Binance spot klines, one-minute and one-second: download, Parquet storage, loading, deletion.
+
+Every function takes ``interval`` ("1m" unless told otherwise, or "1s"); each interval has its
+own store folder. One-second bars are sixty times the rows: a month of one coin is 2.6 million.
 
 Source of truth is the Binance Public Data repository (https://data.binance.vision),
 which publishes one zip per symbol per month (and per day for the current month).
@@ -7,7 +10,7 @@ milliseconds. Everything is normalised to epoch milliseconds (UTC) on ingestion.
 
 Storage layout::
 
-    data/binance_spot_1m/
+    data/binance_spot_1m/              (data/binance_spot_1s/ for one-second bars)
         QKCUSDT/
             QKCUSDT-1m-2024-03.parquet
             manifest.json          # source URL, sha256, row count, download time per month
@@ -56,6 +59,13 @@ from .utils import (
 ARCHIVE_BASE = "https://data.binance.vision/data/spot"
 REST_BASE_DEFAULT = "https://api.binance.com/api/v3"
 INTERVAL = "1m"
+INTERVAL_MS = {"1m": 60_000, "1s": 1_000}      # the bar lengths the store can hold
+
+
+def _store(store: Path | None, interval: str) -> Path:
+    if interval not in INTERVAL_MS:
+        raise DataError(f"unknown bar length: {interval!r}; the store holds {', '.join(INTERVAL_MS)}")
+    return store or store_dir(interval)
 
 RAW_COLUMNS = [
     "open_time", "open", "high", "low", "close", "volume", "close_time",
@@ -129,14 +139,14 @@ def _http_get(url: str, *, params: dict | None = None, timeout: int = 60, retrie
     raise DataError(f"request failed after {retries} attempts: {url} ({last_error})")
 
 
-def archive_url(pair: str, granularity: str, stamp: str) -> str:
+def archive_url(pair: str, granularity: str, stamp: str, interval: str = INTERVAL) -> str:
     """URL of a monthly (``stamp=YYYY-MM``) or daily (``YYYY-MM-DD``) kline archive."""
-    return f"{ARCHIVE_BASE}/{granularity}/klines/{pair}/{INTERVAL}/{pair}-{INTERVAL}-{stamp}.zip"
+    return f"{ARCHIVE_BASE}/{granularity}/klines/{pair}/{interval}/{pair}-{interval}-{stamp}.zip"
 
 
-def fetch_archive(pair: str, granularity: str, stamp: str) -> tuple[pl.DataFrame, dict] | None:
+def fetch_archive(pair: str, granularity: str, stamp: str, interval: str = INTERVAL) -> tuple[pl.DataFrame, dict] | None:
     """Download and parse one archive; ``None`` when Binance does not publish it."""
-    url = archive_url(pair, granularity, stamp)
+    url = archive_url(pair, granularity, stamp, interval)
     resp = _http_get(url)
     if resp is None:
         return None
@@ -158,14 +168,14 @@ def fetch_archive(pair: str, granularity: str, stamp: str) -> tuple[pl.DataFrame
     return df, meta
 
 
-def fetch_rest(pair: str, start_ms: int, end_ms: int) -> pl.DataFrame | None:
+def fetch_rest(pair: str, start_ms: int, end_ms: int, interval: str = INTERVAL) -> pl.DataFrame | None:
     """Klines from the REST API for [start_ms, end_ms]; ``None`` if the symbol is unknown."""
     base = os.getenv("BINANCE_API_BASE") or REST_BASE_DEFAULT
     rows: list[list[Any]] = []
     cursor = start_ms
     while cursor <= end_ms:
         resp = _http_get(f"{base}/klines", params={
-            "symbol": pair, "interval": INTERVAL, "startTime": cursor, "endTime": end_ms, "limit": 1000,
+            "symbol": pair, "interval": interval, "startTime": cursor, "endTime": end_ms, "limit": 1000,
         }, timeout=30)
         if resp is None:
             return None
@@ -173,7 +183,7 @@ def fetch_rest(pair: str, start_ms: int, end_ms: int) -> pl.DataFrame | None:
         if not batch:
             break
         rows.extend(batch)
-        cursor = int(batch[-1][0]) + MS_PER_MINUTE
+        cursor = int(batch[-1][0]) + INTERVAL_MS[interval]
         if len(batch) < 1000:
             break
     if not rows:
@@ -190,23 +200,23 @@ def _manifest_path(sym_dir: Path) -> Path:
     return sym_dir / "manifest.json"
 
 
-def _read_manifest(sym_dir: Path, pair: str) -> dict:
+def _read_manifest(sym_dir: Path, pair: str, interval: str = INTERVAL) -> dict:
     path = _manifest_path(sym_dir)
     if path.exists():
         try:
             return read_json(path)
         except Exception:
             pass
-    return {"symbol": pair, "interval": INTERVAL, "files": {}}
+    return {"symbol": pair, "interval": interval, "files": {}}
 
 
-def _month_file(sym_dir: Path, pair: str, key: str) -> Path:
-    return sym_dir / f"{pair}-{INTERVAL}-{key}.parquet"
+def _month_file(sym_dir: Path, pair: str, key: str, interval: str = INTERVAL) -> Path:
+    return sym_dir / f"{pair}-{interval}-{key}.parquet"
 
 
-def _write_month(sym_dir: Path, pair: str, key: str, frames: list[pl.DataFrame]) -> int:
+def _write_month(sym_dir: Path, pair: str, key: str, frames: list[pl.DataFrame], interval: str = INTERVAL) -> int:
     """Merge frames (plus anything already stored for the month) and write the Parquet file."""
-    path = _month_file(sym_dir, pair, key)
+    path = _month_file(sym_dir, pair, key, interval)
     if path.exists():
         frames = [pl.read_parquet(path)] + frames
     merged = pl.concat(frames).unique(subset=["open_time"], keep="last").sort("open_time")
@@ -224,17 +234,18 @@ def download_symbol(
     force: bool = False,
     allow_rest: bool = True,
     log: LogFn = noop_log,
+    interval: str = INTERVAL,
 ) -> dict:
-    """Make sure 1-minute klines for ``symbol`` cover [start, end]; returns a summary dict.
+    """Make sure the klines of ``interval`` for ``symbol`` cover [start, end]; returns a summary dict.
 
     Completed months come from the monthly archive. The current month (or a month whose
     archive is not published yet) falls back to daily archives, then to the REST API.
     """
     pair, base = pair_symbol(symbol), base_asset(symbol)
-    sym_dir = (store or store_dir()) / pair
+    sym_dir = _store(store, interval) / pair
     start_d, end_d = parse_date(start), min(parse_date(end), utc_today())
     today = utc_today()
-    manifest = _read_manifest(sym_dir, pair)
+    manifest = _read_manifest(sym_dir, pair, interval)
     summary: dict[str, Any] = {"symbol": base, "pair": pair, "months": [], "rows": 0,
                                "missing_days": [], "status": "ok"}
 
@@ -254,7 +265,7 @@ def download_symbol(
         complete = False
 
         if last < today.replace(day=1):  # the month is over: try the monthly archive
-            got = fetch_archive(pair, "monthly", key)
+            got = fetch_archive(pair, "monthly", key, interval)
             if got:
                 frames.append(got[0])
                 sources.append(got[1])
@@ -266,14 +277,14 @@ def download_symbol(
                 if iso in covered:
                     continue
                 day = parse_date(iso)
-                got = fetch_archive(pair, "daily", iso) if day < today else None
+                got = fetch_archive(pair, "daily", iso, interval) if day < today else None
                 if got:
                     frames.append(got[0])
                     sources.append(got[1])
                     covered.add(iso)
                     failures = 0
                     continue
-                df = fetch_rest(pair, date_to_ms(day), date_to_ms(day) + MS_PER_DAY - 1) if allow_rest else None
+                df = fetch_rest(pair, date_to_ms(day), date_to_ms(day) + MS_PER_DAY - 1, interval) if allow_rest else None
                 if df is not None and df.height:
                     frames.append(df)
                     sources.append({"source": "rest", "stamp": iso, "rows": df.height})
@@ -292,7 +303,7 @@ def download_symbol(
             log(f"{pair} {key}: no data published")
             continue
 
-        rows = _write_month(sym_dir, pair, key, frames)
+        rows = _write_month(sym_dir, pair, key, frames, interval)
         manifest["files"][key] = {
             "complete": complete,
             "days": [] if complete else sorted(covered),
@@ -342,6 +353,7 @@ def download(
     log: LogFn = noop_log,
     progress: Callable[[int, int, str], None] | None = None,
     starts: dict[str, Any] | None = None,
+    interval: str = INTERVAL,
 ) -> list[dict]:
     """Download several symbols in parallel (one thread per symbol).
 
@@ -352,7 +364,8 @@ def download(
     results: dict[str, dict] = {}
     with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(symbols) or 1))) as pool:
         futures = {
-            pool.submit(download_symbol, sym, starts.get(sym, start), end, store=store, force=force, log=log): sym
+            pool.submit(download_symbol, sym, starts.get(sym, start), end, store=store, force=force, log=log,
+                        interval=interval): sym
             for sym in symbols
         }
         for done, future in enumerate(as_completed(futures), start=1):
@@ -370,16 +383,16 @@ def download(
 
 # --------------------------------------------------------------------------- loading
 def load_klines(symbol: str, start: Any, end: Any, *, store: Path | None = None,
-                columns: tuple[str, ...] | None = None) -> pl.DataFrame:
+                columns: tuple[str, ...] | None = None, interval: str = INTERVAL) -> pl.DataFrame:
     """Stored klines for ``symbol`` with open time in [start 00:00, end 24:00) UTC.
 
     ``columns`` limits what is read (``open_time`` must be among them); the default is every stored column.
     """
     pair = pair_symbol(symbol)
-    sym_dir = (store or store_dir()) / pair
+    sym_dir = _store(store, interval) / pair
     start_d, end_d = parse_date(start), parse_date(end)
     files = [
-        _month_file(sym_dir, pair, f"{y:04d}-{m:02d}")
+        _month_file(sym_dir, pair, f"{y:04d}-{m:02d}", interval)
         for y, m in iter_months(start_d, end_d)
     ]
     files = [f for f in files if f.exists()]
@@ -397,7 +410,7 @@ def load_klines(symbol: str, start: Any, end: Any, *, store: Path | None = None,
 
 
 def read_columns(symbol: str, start: Any, end: Any, columns: tuple[str, ...], *,
-                 store: Path | None = None) -> dict[str, np.ndarray]:
+                 store: Path | None = None, interval: str = INTERVAL) -> dict[str, np.ndarray]:
     """Stored bars of ``symbol`` in [start 00:00, end 24:00) UTC as plain arrays, oldest first.
 
     Reads one month file at a time and keeps nothing but the arrays, which costs a fraction of
@@ -405,13 +418,13 @@ def read_columns(symbol: str, start: Any, end: Any, columns: tuple[str, ...], *,
     ``open_time`` is always returned.
     """
     pair = pair_symbol(symbol)
-    sym_dir = (store or store_dir()) / pair
+    sym_dir = _store(store, interval) / pair
     start_d, end_d = parse_date(start), parse_date(end)
     lo, hi = date_to_ms(start_d), date_to_ms(end_d) + MS_PER_DAY
     names = ["open_time"] + [c for c in columns if c != "open_time"]
     parts: dict[str, list[np.ndarray]] = {name: [] for name in names}
     for year, month in iter_months(start_d, end_d):
-        path = _month_file(sym_dir, pair, f"{year:04d}-{month:02d}")
+        path = _month_file(sym_dir, pair, f"{year:04d}-{month:02d}", interval)
         if not path.exists():
             continue
         frame = pl.read_parquet(path, columns=names)
@@ -430,15 +443,16 @@ def read_columns(symbol: str, start: Any, end: Any, columns: tuple[str, ...], *,
     return out
 
 
-def span(symbols: list[str], start: Any, end: Any, *, store: Path | None = None) -> dict[str, tuple[int, int] | None]:
+def span(symbols: list[str], start: Any, end: Any, *, store: Path | None = None,
+         interval: str = INTERVAL) -> dict[str, tuple[int, int] | None]:
     """Open time of the first and last stored bar of each symbol inside [start, end]; ``None`` when nothing is stored."""
     start_d, end_d = parse_date(start), parse_date(end)
     lo, hi = date_to_ms(start_d), date_to_ms(end_d) + MS_PER_DAY
     out: dict[str, tuple[int, int] | None] = {}
     for sym in dict.fromkeys(base_asset(s) for s in symbols):
         pair = pair_symbol(sym)
-        sym_dir = (store or store_dir()) / pair
-        files = [f for f in (_month_file(sym_dir, pair, f"{y:04d}-{m:02d}") for y, m in iter_months(start_d, end_d))
+        sym_dir = _store(store, interval) / pair
+        files = [f for f in (_month_file(sym_dir, pair, f"{y:04d}-{m:02d}", interval) for y, m in iter_months(start_d, end_d))
                  if f.exists()]
         out[sym] = None
         if files:
@@ -456,32 +470,32 @@ def span(symbols: list[str], start: Any, end: Any, *, store: Path | None = None)
 SYMBOL_PATTERN = re.compile(r"^[A-Z0-9]{1,20}$")
 
 
-def stored_size(symbol: str, *, store: Path | None = None) -> int:
+def stored_size(symbol: str, *, store: Path | None = None, interval: str = INTERVAL) -> int:
     """Bytes on disk of one symbol's stored bars (0 when nothing is stored)."""
-    sym_dir = (store or store_dir()) / pair_symbol(symbol)
+    sym_dir = _store(store, interval) / pair_symbol(symbol)
     return sum(f.stat().st_size for f in sym_dir.glob("*") if f.is_file()) if sym_dir.is_dir() else 0
 
 
-def delete_symbol(symbol: str, *, store: Path | None = None) -> dict:
+def delete_symbol(symbol: str, *, store: Path | None = None, interval: str = INTERVAL) -> dict:
     """Remove every stored bar of ``symbol``. Returns what was removed; ``months`` is 0 when nothing was stored."""
     base = base_asset(symbol)
     if not SYMBOL_PATTERN.match(base):
         raise DataError(f"not a coin symbol: {symbol!r}")
-    root = (store or store_dir()).resolve()
+    root = _store(store, interval).resolve()
     sym_dir = (root / pair_symbol(base)).resolve()
     if sym_dir.parent != root:                      # never anything outside the store
         raise DataError(f"not a coin symbol: {symbol!r}")
     if not sym_dir.is_dir():
         return {"symbol": base, "months": 0, "bytes": 0}
     months = len(list(sym_dir.glob("*.parquet")))
-    size = stored_size(base, store=store)
+    size = stored_size(base, store=store, interval=interval)
     shutil.rmtree(sym_dir)
     return {"symbol": base, "months": months, "bytes": size}
 
 
-def inventory(*, store: Path | None = None) -> list[dict]:
+def inventory(*, store: Path | None = None, interval: str = INTERVAL) -> list[dict]:
     """One row per stored symbol (bars, date range, trade count), computed with DuckDB."""
-    root = store or store_dir()
+    root = _store(store, interval)
     if not root.exists() or not any(root.glob("*/*.parquet")):
         return []
     import duckdb
@@ -507,7 +521,7 @@ def inventory(*, store: Path | None = None) -> list[dict]:
         })
         item["bars"] += int(bars)
         item["files"] += 1
-        item["months"].append(Path(filename).stem.split("-1m-")[-1])
+        item["months"].append(Path(filename).stem.split(f"-{interval}-")[-1])
         item["first_ms"] = min(item["first_ms"], first_ms)
         item["last_ms"] = max(item["last_ms"], last_ms)
         item["trades"] += int(trades or 0)
@@ -521,16 +535,38 @@ def inventory(*, store: Path | None = None) -> list[dict]:
     return out
 
 
-def coverage(symbols: list[str], start: Any, end: Any, *, store: Path | None = None) -> dict[str, dict]:
-    """Share of the expected minutes that is stored for each symbol over [start, end]."""
+def stored_list(*, store: Path | None = None, interval: str = INTERVAL) -> list[dict]:
+    """One row per stored symbol: bars, first and last day, months, bytes on disk.
+
+    Reads the open times only, which stays quick for one-second bars (2.6 million rows a month).
+    """
+    home = _store(store, interval)
+    out = []
+    for sym_dir in sorted(p for p in home.glob("*") if p.is_dir()) if home.exists() else []:
+        files = sorted(sym_dir.glob("*.parquet"))
+        if not files:
+            continue
+        row = pl.scan_parquet(files).select(pl.col("open_time").min().alias("first"), pl.col("open_time").max().alias("last"),
+                                            pl.len().alias("bars")).collect()
+        if not row["bars"][0]:
+            continue
+        out.append({"symbol": base_asset(sym_dir.name), "first": ms_to_iso(int(row["first"][0]))[:10],
+                    "last": ms_to_iso(int(row["last"][0]))[:10], "bars": int(row["bars"][0]), "months": len(files),
+                    "size_mb": round(sum(f.stat().st_size for f in sym_dir.glob("*") if f.is_file()) / 1e6, 1)})
+    return out
+
+
+def coverage(symbols: list[str], start: Any, end: Any, *, store: Path | None = None,
+             interval: str = INTERVAL) -> dict[str, dict]:
+    """Share of the expected bars that is stored for each symbol over [start, end]."""
     start_d, end_d = parse_date(start), parse_date(end)
-    expected = int((date_to_ms(end_d) + MS_PER_DAY - date_to_ms(start_d)) // MS_PER_MINUTE)
+    expected = int((date_to_ms(end_d) + MS_PER_DAY - date_to_ms(start_d)) // INTERVAL_MS[interval])
     lo, hi = date_to_ms(start_d), date_to_ms(end_d) + MS_PER_DAY
     out = {}
     for sym in dict.fromkeys(base_asset(s) for s in symbols):
         pair = pair_symbol(sym)
-        sym_dir = (store or store_dir()) / pair
-        files = [f for f in (_month_file(sym_dir, pair, f"{y:04d}-{m:02d}") for y, m in iter_months(start_d, end_d))
+        sym_dir = _store(store, interval) / pair
+        files = [f for f in (_month_file(sym_dir, pair, f"{y:04d}-{m:02d}", interval) for y, m in iter_months(start_d, end_d))
                  if f.exists()]
         bars = 0
         if files:  # count only: far cheaper than loading the bars

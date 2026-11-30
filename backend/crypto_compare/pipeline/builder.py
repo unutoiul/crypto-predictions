@@ -25,10 +25,10 @@ from typing import Any, Callable
 import numpy as np
 
 from .._jit import njit
-from ..utils import MS_PER_DAY, MS_PER_MINUTE, downsample_index, utc_now
+from ..utils import MS_PER_DAY, downsample_index, utc_now
 from . import store
-from .bars import TIMEFRAMES, Minutes, load_market
-from .events import MAX_HOLD, PATTERN_KEYS, pattern_labels
+from .bars import TIMEFRAMES, Minutes, base_of, load_market
+from .events import MAX_HOLD, PATTERN_KEYS, entry_delay_seconds, pattern_labels
 from .stats import rules, trade_summary
 from .training import fold_windows, load_cases
 
@@ -241,7 +241,7 @@ def levels(grid: dict[str, Any], name: str) -> np.ndarray:
     return np.array([[value * math.sqrt(hold) for value in grid[name]] for hold in grid["holds"]])
 
 
-def describe_plan(plan: np.ndarray, side: int, grid: dict[str, Any], unit: float, step: int) -> dict[str, Any]:
+def describe_plan(plan: np.ndarray, side: int, grid: dict[str, Any], unit: float, bar_seconds: int) -> dict[str, Any]:
     """A plan in the words a trader uses.
 
     ``stop`` and ``targets`` are in typical bar moves: what the live read-out multiplies a coin's
@@ -259,7 +259,7 @@ def describe_plan(plan: np.ndarray, side: int, grid: dict[str, Any], unit: float
                    "stop_x": stop, "targets_x": targets},
         # the same distances for a coin with the typical move of this pattern's cases
         "typical": {"unit": unit, "hold_move": unit * scale, "stop": stop * scale * unit,
-                    "targets": [t * scale * unit for t in targets], "hold_minutes": hold * step},
+                    "targets": [t * scale * unit for t in targets], "hold_seconds": hold * bar_seconds},
     }
 
 
@@ -281,11 +281,12 @@ def _best(stats: dict[int, np.ndarray], upto: int, min_trades: int) -> tuple[int
 
 # --------------------------------------------------------------------------- results
 def trade_stats(net: np.ndarray, flags: np.ndarray, minutes: np.ndarray, time_ms: np.ndarray, fold: np.ndarray,
-                col: np.ndarray, symbols: list[str], *, cost: float, days: float) -> dict[str, Any]:
+                col: np.ndarray, symbols: list[str], *, cost: float, days: float,
+                min_days: int | None = None, path_ms: int = 60_000) -> dict[str, Any]:
     """Everything worth knowing about a list of trades, oldest first."""
     order = np.argsort(time_ms, kind="stable")
     net, flags, minutes, time_ms, fold, col = (v[order] for v in (net, flags, minutes, time_ms, fold, col))
-    out = trade_summary(net, time_ms, fold, cost=cost)
+    out = trade_summary(net, time_ms, fold, cost=cost, min_days=min_days)
     n = out["n"]
     out.update(per_day=n / days if days > 0 else None, total=None, avg_win=None, avg_loss=None, profit_factor=None,
                tp_rates=[None, None, None], stop_rate=None, even_rate=None, time_rate=None, avg_minutes=None,
@@ -301,7 +302,7 @@ def trade_stats(net: np.ndarray, flags: np.ndarray, minutes: np.ndarray, time_ms
         profit_factor=float(wins.sum() / -losses.sum()) if len(losses) and losses.sum() < 0 else None,
         tp_rates=[float(((flags & bit) > 0).mean()) for bit in (TP1, TP2, TP3)],
         stop_rate=float(((flags & STOPPED) > 0).mean()), even_rate=float(((flags & EVEN) > 0).mean()),
-        time_rate=float(((flags & TIMED) > 0).mean()), avg_minutes=float(minutes.mean()),
+        time_rate=float(((flags & TIMED) > 0).mean()), avg_minutes=float(minutes.mean() * path_ms / 60_000),
         max_drawdown=float((np.maximum.accumulate(np.maximum(curve, 0.0)) - curve).max()),
         equity=[[int(time_ms[i]), float(curve[i])] for i in keep],
     )
@@ -317,13 +318,15 @@ def trade_stats(net: np.ndarray, flags: np.ndarray, minutes: np.ndarray, time_ms
 
 
 def build_item(cases: dict[str, np.ndarray], minutes: Minutes, symbols: list[str], timeframe: str, key: str,
-               windows: list[tuple[int, int]], grid: dict[str, Any], cost: float, delay: int = 0) -> dict[str, Any]:
+               windows: list[tuple[int, int]], grid: dict[str, Any], cost: float, delay: int = 0,
+               min_days: int | None = None) -> dict[str, Any]:
     """Search, walk-forward test and final plan for one pattern on one timeframe.
 
-    ``delay`` is the entry delay of the cases in minutes: a trade ends that long after the
-    impact bar closed, plus its holding time.
+    ``delay`` is the entry delay of the cases in seconds: a trade ends that long after the
+    impact bar closed, plus its holding time. Trades are followed on the path of ``minutes``,
+    step by step (seconds on a one-second base).
     """
-    step = TIMEFRAMES[timeframe]
+    step = minutes.steps(timeframe)
     labels = pattern_labels()[key]
     pick = (cases["patterns"][:, PATTERN_KEYS.index(key)] & (cases["fold"] >= 0) & np.isfinite(cases["p_up"])
             & np.isfinite(cases["entry"]))
@@ -345,7 +348,7 @@ def build_item(cases: dict[str, np.ndarray], minutes: Minutes, symbols: list[str
     plans = plans_of(grid)
     # a trade that is still open when its month ends would tell the next month's search about that month
     month_end = np.array([w[1] for w in windows], dtype=np.int64)[fold]
-    settled = time_ms + (int(delay) + int(hold_minutes[-1])) * MS_PER_MINUTE <= month_end
+    settled = time_ms + int(delay) * 1000 + int(hold_minutes[-1]) * minutes.step_ms <= month_end
     group = np.where(settled, position, -1).astype(np.int64)
 
     paths, stats = {}, {}
@@ -387,10 +390,11 @@ def build_item(cases: dict[str, np.ndarray], minutes: Minutes, symbols: list[str
     plan = plans[plan_index]
     taken, net, flags, spent = run_plan(side, plan, order_all)
     in_sample = trade_stats(net[taken], flags[taken], spent[taken], time_ms[taken], fold[taken], col[taken],
-                            symbols, cost=cost, days=span_days)
+                            symbols, cost=cost, days=span_days, min_days=min_days, path_ms=minutes.step_ms)
     tested_days = max(1.0, (time_ms.max() - windows[folds[1]][0]) / MS_PER_DAY) if len(folds) > 1 else 1.0
     oos = trade_stats(net_all[taken_all], flags_all[taken_all], minutes_all[taken_all], time_ms[taken_all],
-                      fold[taken_all], col[taken_all], symbols, cost=cost, days=tested_days)
+                      fold[taken_all], col[taken_all], symbols, cost=cost, days=tested_days, min_days=min_days,
+                      path_ms=minutes.step_ms)
     traded = [m for m in months if m["traded"]]
     same = [m for m in traded if m["plan"] == plan_index and m["side"] == ("buy" if side > 0 else "sell")]
     oos.update(months_tested=len(months), months_traded=len(traded),
@@ -406,7 +410,7 @@ def build_item(cases: dict[str, np.ndarray], minutes: Minutes, symbols: list[str
             if match.any():
                 surface[s, a] = float((total[match, 1] / total[match, 0]).mean())
     return {
-        **base, "status": "ok", **describe_plan(plan, side, grid, float(np.median(unit)), step),
+        **base, "status": "ok", **describe_plan(plan, side, grid, float(np.median(unit)), TIMEFRAMES[timeframe]),
         "profitable_in_sample": bool(in_sample["net"] is not None and in_sample["net"] > 0),
         "in_sample": in_sample, "oos": oos, "edge": bool(oos["edge"]), "months": months,
         "surface": {"stops": grid["stops"], "targets": grid["targets"][:-2], "net": surface},
@@ -433,6 +437,7 @@ def run(training_id: str, raw: dict[str, Any], defaults: dict[str, Any], *, base
     if not chosen:
         raise ValueError("choose at least one pattern")
     grid = clean_grid({**defaults["ladder"], **(raw.get("ladder") or {})})
+    min_days = settings.get("min_days")           # fewer days are asked of a short history tested week by week
     cost_bps = float(raw.get("cost_bps", settings["cost_bps"]))
     if not 0 <= cost_bps <= 200:
         raise ValueError("the round-trip cost must be between 0 and 200 basis points")
@@ -441,7 +446,9 @@ def run(training_id: str, raw: dict[str, Any], defaults: dict[str, Any], *, base
     symbols = [settings["leader"]] + settings["coins"]
     timeframes = [tf for tf in TIMEFRAMES if any(tf == c[0] for c in chosen)]
     progress(0.03, "loading bars", f"{len(symbols)} coins")
-    market = load_market(symbols, settings["start"], settings["end"], timeframes, store=data_store)
+    # the saved cases point into the path the training was made on: load that one, whatever is built here
+    market = load_market(symbols, settings["start"], settings["end"], timeframes, store=data_store,
+                         base=base_of(settings["timeframes"]))
     if market.start_ms != training["data"]["start_ms"]:
         raise ValueError("the stored bars no longer match the training; train again")
     windows = fold_windows(market.start_ms, training["data"]["end_ms"], min_train_days=settings["min_train_days"],
@@ -454,8 +461,8 @@ def run(training_id: str, raw: dict[str, Any], defaults: dict[str, Any], *, base
         progress(0.08 + 0.9 * i / len(chosen), "building", f"{tf}: {pattern_labels()[key]['label']}")
         if tf not in cases_by_tf:
             cases_by_tf[tf] = load_cases(training_id, tf, base)
-        item = build_item(cases_by_tf[tf], market.minutes, symbols, tf, key, windows, grid, cost,
-                          delay=int(settings.get("delay_minutes", 0)))
+        item = build_item(cases_by_tf[tf], market.minutes, symbols, tf, key, windows, grid, cost, min_days=min_days,
+                          delay=entry_delay_seconds(settings))
         items.append(item)
         if item["status"] != "ok":
             log(f"{tf} {item['label']}: {item['note']}")
@@ -471,7 +478,8 @@ def run(training_id: str, raw: dict[str, Any], defaults: dict[str, Any], *, base
         parts = [item.pop("_trades") for item in items if item["timeframe"] == tf and "_trades" in item]
         if parts:
             net, when, fold = (np.concatenate([p[k] for p in parts]) for k in range(3))
-            by_timeframe[tf] = {**trade_summary(net, when, fold, cost=cost), "total": float(net.sum()) if len(net) else 0.0,
+            by_timeframe[tf] = {**trade_summary(net, when, fold, cost=cost, min_days=min_days),
+                                "total": float(net.sum()) if len(net) else 0.0,
                                 "patterns": len(parts)}
     for item in items:
         item.pop("_trades", None)
@@ -484,16 +492,17 @@ def run(training_id: str, raw: dict[str, Any], defaults: dict[str, Any], *, base
         "id": store.new_id("strategy", base), "kind": "strategy", "training_id": training_id,
         "analysis_id": training.get("analysis_id"), "name": name or None,
         "created_at": utc_now().isoformat(timespec="seconds"),
-        "settings": {**{k: settings[k] for k in ("leader", "coins", "start", "end", "threshold", "delay_minutes",
-                                                 "min_train_days", "test_days")},
+        "settings": {**{k: settings[k] for k in ("leader", "coins", "start", "end", "threshold", "min_train_days",
+                                                 "test_days")},
+                     "delay_seconds": entry_delay_seconds(settings), "base": base_of(settings["timeframes"]),
                      "cost_bps": cost_bps, "ladder": grid, "plans": plans},
-        "rules": rules(), "items": items, "by_timeframe": by_timeframe,
+        "rules": {**rules(), "min_days": min_days}, "items": items, "by_timeframe": by_timeframe,
         "elapsed_seconds": round(time.perf_counter() - started, 1),
     }
     best = ranked[0] if ranked else None
     document["summary"] = {
         "coins": settings["coins"], "timeframes": timeframes, "cost_bps": cost_bps,
-        "threshold": settings["threshold"], "delay_minutes": settings["delay_minutes"],
+        "threshold": settings["threshold"], "delay_seconds": entry_delay_seconds(settings),
         "patterns": len(items), "built": len(usable), "edges": sum(item["edge"] for item in usable),
         "trades": sum(item["oos"]["n"] for item in usable),
         "best": None if best is None else {

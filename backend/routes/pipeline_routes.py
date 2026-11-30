@@ -19,10 +19,10 @@ from crypto_compare.config import load_config
 from crypto_compare.desk import feeds
 from crypto_compare.jobs import JobHandle
 from crypto_compare.pipeline import analysis, builder, live, preview, store, training
-from crypto_compare.pipeline.bars import TIMEFRAMES, Bars
-from crypto_compare.pipeline.events import HORIZONS, REF_HORIZON, feature_labels, pattern_labels
+from crypto_compare.pipeline.bars import TIMEFRAMES, Bars, base_of, step_ms
+from crypto_compare.pipeline.events import HORIZONS, REF_HORIZON, entry_delay_seconds, feature_labels, pattern_labels
 from crypto_compare.pipeline.stats import rules
-from crypto_compare.utils import MS_PER_MINUTE, base_asset, parse_date, to_jsonable
+from crypto_compare.utils import base_asset, parse_date, to_jsonable
 from routes.jobs_routes import jobs
 
 router = APIRouter()
@@ -41,7 +41,7 @@ class StudyRequest(BaseModel):
     end: str = Field(..., description="Last day, YYYY-MM-DD (UTC)")
     timeframes: list[str] | None = None
     threshold: float | None = Field(None, description="Impact threshold in typical Bitcoin bar moves")
-    delay_minutes: int | None = Field(None, ge=0, le=4, description="Entry this many minutes after the bar closes")
+    delay_seconds: int | None = Field(None, ge=0, le=240, description="Entry this many seconds after the bar closes")
 
 
 class TrainingRequest(BaseModel):
@@ -99,19 +99,22 @@ def _delete(kind: str, item_id: str) -> dict[str, Any]:
 def get_options():
     """Defaults of the pipeline, the patterns it knows, and the coins whose one-minute bars are stored."""
     defaults = _defaults()
-    stored = [{"symbol": row["symbol"], "first": row["first"][:10], "last": row["last"][:10], "bars": row["bars"],
-               "months": len(row["months"]), "size_mb": round(data_loader.stored_size(row["symbol"]) / 1e6, 1)}
-              for row in data_loader.inventory()]
     return {
-        "defaults": {key: defaults[key] for key in ("leader", "coins", "history_days", "timeframes", "threshold",
-                                                    "delay_minutes", "cost_bps", "min_train_days", "test_days", "ladder")},
+        "defaults": {**{key: defaults[key] for key in ("leader", "coins", "history_days", "threshold", "cost_bps",
+                                                       "min_train_days", "test_days", "ladder")},
+                     "timeframes": [tf for tf in defaults["timeframes"] if tf in TIMEFRAMES],
+                     "delay_seconds": entry_delay_seconds(defaults)},
         "timeframes": list(TIMEFRAMES), "horizons": list(HORIZONS), "ref_horizon": REF_HORIZON,
-        "patterns": pattern_labels(), "features": feature_labels(), "rules": rules(), "stored": stored,
+        "limits": {"one_second_days": analysis.ONE_SECOND_MAX_DAYS, "one_minute_days": analysis.ONE_MINUTE_MAX_DAYS},
+        "patterns": pattern_labels(), "features": feature_labels(), "rules": rules(),
+        # what is stored, by bar length: one-minute bars for 1m to 15m, one-second bars for studies with 1s
+        "stored": data_loader.stored_list(interval="1m"), "stored_seconds": data_loader.stored_list(interval="1s"),
     }
 
 
 class DeleteStoredRequest(BaseModel):
     symbols: list[str] = Field(..., min_length=1, max_length=500)
+    interval: str = Field("1m", pattern="^(1m|1s)$", description="Which bars to remove: one-minute or one-second")
 
 
 @router.post("/stored/delete")
@@ -121,7 +124,7 @@ def delete_stored(req: DeleteStoredRequest):
         raise HTTPException(status_code=409, detail="a download, study, training or backtest is running; "
                                                     "delete when it has finished")
     try:
-        removed = [data_loader.delete_symbol(symbol) for symbol in dict.fromkeys(req.symbols)]
+        removed = [data_loader.delete_symbol(symbol, interval=req.interval) for symbol in dict.fromkeys(req.symbols)]
     except data_loader.DataError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     gone = [item for item in removed if item["months"]]
@@ -145,8 +148,8 @@ def get_listings(coins: str = Query(..., description="Comma-separated base asset
 
 @router.get("/coverage")
 def get_coverage(coins: str = Query(..., description="Comma-separated base assets"), start: str = Query(...),
-                 end: str = Query(...)):
-    """Share of the one-minute bars of each coin that is stored for the period."""
+                 end: str = Query(...), interval: str = Query("1m", pattern="^(1m|1s)$")):
+    """Share of the one-minute (or one-second) bars of each coin that is stored for the period."""
     symbols = [base_asset(s) for s in coins.split(",") if s.strip()]
     try:
         first, last = parse_date(start), parse_date(end)
@@ -154,7 +157,7 @@ def get_coverage(coins: str = Query(..., description="Comma-separated base asset
         raise HTTPException(status_code=400, detail="dates must be YYYY-MM-DD")
     if last < first or not symbols:
         raise HTTPException(status_code=400, detail="give coins and a period that ends after it starts")
-    found = data_loader.coverage(symbols, first, last)
+    found = data_loader.coverage(symbols, first, last, interval=interval)
     return {"coverage": found, "ready": all(c["coverage"] >= 0.98 for c in found.values()),
             "missing": [s for s, c in found.items() if c["coverage"] < 0.98]}
 
@@ -190,10 +193,11 @@ def start_study(req: StudyRequest):
         settings = analysis.clean_settings(req.model_dump(exclude_none=True), defaults)
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    found = data_loader.coverage([settings["leader"]] + settings["coins"], settings["start"], settings["end"])
+    base = base_of(settings["timeframes"])
+    found = data_loader.coverage([settings["leader"]] + settings["coins"], settings["start"], settings["end"], interval=base)
     missing = [sym for sym, c in found.items() if c["bars"] == 0]
     if missing:
-        raise HTTPException(status_code=409, detail="no stored one-minute bars for " + ", ".join(missing)
+        raise HTTPException(status_code=409, detail=f"no stored {'one-second' if base == '1s' else 'one-minute'} bars for " + ", ".join(missing)
                             + " in this period. Download them first.")
 
     def work(job: JobHandle) -> dict:
@@ -300,7 +304,7 @@ def _live_bars(symbols: list[str], timeframe: str, now_ms: int) -> Bars:
         if hit and now_ms < hit[0]:
             return hit[1]
         bars = live.fetch_bars(symbols, timeframe, feeds.recent_klines, now_ms)
-        step = TIMEFRAMES[timeframe] * MS_PER_MINUTE
+        step = step_ms(timeframe)
         _bars[key] = (int(bars.ts[-1]) + 2 * step + BAR_GRACE_MS, bars)
         return bars
 

@@ -2,7 +2,7 @@ import { Alert, Grid, Typography } from '@mui/material';
 import { CHART_COLORS, VALUE_FORMATS, groupedBarOptions, lineOptions } from '../../theme/charts';
 import { SHARE_EDGES } from '../../theme/heat';
 import { intFmt, num, pct } from '../../utils/format';
-import { SIDE, barsToTime, times } from '../../utils/pipeline';
+import { SIDE, barsToTime, entryText, times } from '../../utils/pipeline';
 import Chart from '../common/Chart';
 import HeatGrid from '../common/HeatGrid';
 import SectionTitle from '../common/SectionTitle';
@@ -15,11 +15,11 @@ const asShare = (value) => `${Math.round(value * 100)}%`;
 const whole = (value) => `${value.toFixed(0)}%`;
 
 /** The plan in the words a trader would use for it. */
-export function planText(item, weights) {
+export function planText(item, weights, settings) {
   const { ladder, typical } = item;
   const level = (distance, isStop) => pct(levelMove(item, distance, isStop), 2);
   const share = weights.map((w) => `${Math.round(w * 100)}%`);
-  return `${SIDE[item.side].label} a minute after the bar closes. Stop at ${level(typical.stop, true)} from the entry `
+  return `${SIDE[item.side].label} ${entryText(settings)}. Stop at ${level(typical.stop, true)} from the entry `
     + `(${times(ladder.stop_x)} the coin's typical move over the ${barsToTime(item.timeframe, ladder.hold_bars)} the trade may last). `
     + `Close ${share[0]} at ${level(typical.targets[0])}, ${share[1]} at ${level(typical.targets[1])} and ${share[2]} at ${level(typical.targets[2])}. `
     + (ladder.breakeven ? 'Once the first target is reached the stop moves to the entry. ' : 'The stop stays where it is. ')
@@ -44,7 +44,7 @@ function StrategyDetail({ item, strategy }) {
   const curve = oos.equity || [];
   return (
     <>
-      <Typography variant="body2" sx={{ mb: 2 }}>{planText(item, weights)}</Typography>
+      <Typography variant="body2" sx={{ mb: 2 }}>{planText(item, weights, strategy.settings)}</Typography>
       {oos.n === 0 ? (
         <Alert severity="warning" sx={{ mb: 2 }}>
           In none of the {oos.months_tested} test months did any plan have a profit behind it on the months before, so

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Chip, Typography } from '@mui/material';
 import { usePipeline, usePipelineDocument, useStepJob } from '../hooks/usePipeline';
 import { intFmt } from '../utils/format';
@@ -16,7 +16,7 @@ const COLUMNS = [
   { label: 'Period', align: 'left', render: (row) => `${row.start} → ${row.end}` },
   { label: 'Timeframes', align: 'left', render: (row) => (row.timeframes || []).join(', ') },
   { label: 'Impact from', render: (row) => times(row.threshold) },
-  { label: 'Entry', align: 'left', render: (row) => entryShort(row.delay_minutes) },
+  { label: 'Entry', align: 'left', render: (row) => entryShort(row) },
   { label: 'Cases', render: (row) => intFmt(row.cases) },
   {
     label: 'Clear readings',
@@ -31,6 +31,7 @@ function Study({ onAddLog, onNavigate }) {
   const { options, lists, selected, select, remove, refreshOptions, error, clearError } = usePipeline();
   const log = (message, type = 'info') => onAddLog && onAddLog(message, type);
   const step = useStepJob('analysis');
+  const [base, setBase] = useState('1m');       // the bars a new study is built from: one-minute or one-second
   const { document: study, loading, error: loadError } = usePipelineDocument('analysis', selected.analysis);
   const studies = lists.analysis;
   const deletion = useDelete('analysis', 'study', remove, log);
@@ -40,20 +41,22 @@ function Study({ onAddLog, onNavigate }) {
   useEffect(() => {
     refreshOptions();
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps
-  const storedKey = (options?.stored || []).map((row) => `${row.symbol}:${row.first}:${row.last}`).join(',');
+  const storedKey = [...(options?.stored || []), ...(options?.stored_seconds || [])]
+    .map((row) => `${row.symbol}:${row.first}:${row.last}`).join(',');
 
   return (
     <>
       <PageHeader title="Analysis">
         Choose coins and a period and select <strong>Run the study</strong>. It finds every large
-        Bitcoin move (an <em>impact</em>) on 1-minute to 1-hour bars and measures what each coin did in that bar and
+        Bitcoin move (an <em>impact</em>) on 1-second to 15-minute bars and measures what each coin did in that bar and
         afterwards. The saved study is what <strong>Training</strong> starts from.
       </PageHeader>
       <Trail current="analysis" onNavigate={onNavigate} />
 
       <SectionCard title="New study"
-        subtitle="Choose from the price history downloaded in step 1. The study builds the longer bars from the one-minute bars.">
-        {options ? <StudyForm key={storedKey} options={options} busy={step.busy} onRun={step.start} onOpenDownload={() => onNavigate('/download')} /> : <Loading />}
+        subtitle="Choose from the price history downloaded in step 1. The study builds the longer bars from the one-minute bars, or from the one-second bars when the 1s timeframe is studied.">
+        {options ? <StudyForm key={`${base}|${storedKey}`} options={options} busy={step.busy} onRun={step.start} base={base} onBase={setBase}
+          onOpenDownload={() => onNavigate('/download')} /> : <Loading />}
         {problem && (
           <Alert severity="error" sx={{ mt: 2 }} onClose={() => { step.clearError(); clearError(); deletion.clear(); }}>{problem}</Alert>
         )}

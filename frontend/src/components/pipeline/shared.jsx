@@ -33,7 +33,7 @@ function trailText(key, item, before) {
   if (!item) return before ? 'none made from it yet' : 'none yet';
   // the impact threshold and the entry are fixed by the study and used unchanged by every step after it
   if (key === 'analysis') {
-    return `${item.coins?.length ?? 0} coins · impacts from ${times(item.threshold)} · entry ${entryShort(item.delay_minutes)} · ${item.start} → ${item.end}`;
+    return `${item.coins?.length ?? 0} coins · impacts from ${times(item.threshold)} · entry ${entryShort(item)} · ${item.start} → ${item.end}`;
   }
   if (key === 'training') return `${item.patterns} patterns tested · ${item.edges} with an edge`;
   return `${item.name ? `${item.name} · ` : ''}${item.built} of ${item.patterns} built · ${item.edges} with an edge`;

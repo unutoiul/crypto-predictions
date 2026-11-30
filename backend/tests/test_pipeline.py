@@ -93,7 +93,7 @@ def fake_fetch(frames: dict[str, pl.DataFrame], *, in_progress: bool = False, mi
         sym = pair[:-4]
         if sym in missing or sym not in frames:
             return None
-        step = pbars.TIMEFRAMES[interval]
+        step = pbars.TIMEFRAMES[interval] // 60            # the synthetic market is in minutes
         df = frames[sym]
         shaped = {c: df[c].to_numpy().reshape(-1, step) for c in ("open", "high", "low", "close", "quote_volume")}
         ts = df["open_time"].to_numpy().reshape(-1, step)[:, 0]
@@ -172,15 +172,21 @@ def test_a_missing_minute_keeps_the_previous_close_and_only_whole_hours_are_used
                          "volume": np.ones(n), "quote_volume": np.full(n, 10.0), "trades": np.ones(n, dtype=np.int64)})
     root = tmp_path / "binance_spot_1m"
     dl._write_month(root / "BTCUSDT", "BTCUSDT", "2024-01", [full])
-    holes = full.filter(~pl.col("open_time").is_in([int(ts[7]), int(ts[8])]) & (pl.col("open_time") >= int(ts[30])))
-    dl._write_month(root / "GAPUSDT", "GAPUSDT", "2024-01", [holes])   # listed half an hour late, two minutes missing
-    out = pbars.load_market(["BTC", "GAP"], START, START, ["5m", "1h"], store=root)
-    assert out.minutes.n == 180 and out.bars["1h"].n_bars == 3 and out.bars["5m"].n_bars == 36
-    assert np.isnan(out.minutes.close[:30, 1]).all() and np.isfinite(out.minutes.close[30:, 1]).all()
-    assert np.isnan(out.bars["5m"].close[:6, 1]).all()     # no bar before the listing
-    assert np.isnan(out.bars["1h"].close[0, 1])            # nor one that the coin traded only half of
-    assert np.isfinite(out.bars["1h"].close[1:, 1]).all()
-    assert out.quality["GAP"]["minutes"] == 150 and out.quality["GAP"]["filled"] == 0
+    holes = full.filter(pl.col("open_time") >= int(ts[35]))
+    dl._write_month(root / "GAPUSDT", "GAPUSDT", "2024-01", [holes])   # listed thirty-five minutes late
+    out = pbars.load_market(["BTC", "GAP"], START, START, ["5m", "15m"], store=root)
+    assert out.minutes.n == 180 and out.bars["15m"].n_bars == 12 and out.bars["5m"].n_bars == 36
+    assert out.base == "1m" and out.minutes.step_ms == MS_PER_MINUTE and out.minutes.steps("15m") == 15
+    assert np.isnan(out.minutes.close[:35, 1]).all() and np.isfinite(out.minutes.close[35:, 1]).all()
+    assert np.isnan(out.bars["5m"].close[:7, 1]).all()     # no bar before the listing
+    assert np.isnan(out.bars["15m"].close[2, 1])           # nor one that the coin traded only part of
+    assert np.isfinite(out.bars["15m"].close[3:, 1]).all()
+    assert out.quality["GAP"]["minutes"] == 145 and out.quality["GAP"]["filled"] == 0
+    assert list(pbars.TIMEFRAMES) == ["1s", "1m", "5m", "10m", "15m"] and pbars.step_ms("10m") == 600_000
+    ten = pbars.load_market(["BTC"], START, START, ["10m"], store=root).bars["10m"]      # ten minutes: two five-minute bars
+    assert ten.n_bars == 18 and ten.close[3, 0] == pytest.approx(price[39]) and ten.high[3, 0] == pytest.approx(price[39] + 0.02)
+    with pytest.raises(ValueError, match="unknown timeframe"):
+        pbars.load_market(["BTC"], START, START, ["1h"], store=root)
 
     gap = full.filter(~pl.col("open_time").is_in([int(ts[7]), int(ts[8])]))
     dl._write_month(root / "HOLEUSDT", "HOLEUSDT", "2024-01", [gap])
@@ -194,7 +200,7 @@ def test_a_missing_minute_keeps_the_previous_close_and_only_whole_hours_are_used
 def test_one_minute_bars_are_the_minutes_and_are_limited_to_a_year(minute_store, frames):
     one = pbars.load_market(SYMBOLS, START, "2024-01-10", ["1m"], store=minute_store).bars["1m"]
     j = SYMBOLS.index("FOLA")
-    assert one.minutes == 1 and one.n_bars == 10 * 1440
+    assert one.step_ms == MS_PER_MINUTE and one.n_bars == 10 * 1440
     assert np.allclose(one.close[:, j], frames["FOLA"]["close"].to_numpy()[:one.n_bars])
     minutes = pbars.load_market(SYMBOLS, START, "2024-01-10", ["1m"], store=minute_store).minutes
     found = pev.add_outcomes(pev.find(one, "BTC", 2.5), minutes, delay=1)
@@ -284,8 +290,8 @@ def test_the_entry_is_a_minute_after_the_close_and_the_outcome_starts_there(mark
     at_close = pev.add_outcomes(pev.find(market.bars["5m"], "BTC", 2.5), market.minutes, delay=0)
     assert at_close.entry_idx[i] == start - 1
     # the outcome is known the entry delay and twelve bars after the bar closed: what a model may be trained on
-    assert training.outcome_wait_ms("5m", 1) == (1 + 12 * 5) * MS_PER_MINUTE
-    assert found.time_ms[i] + training.outcome_wait_ms("5m", 1) == START_MS + (start + 12 * 5 + 1) * MS_PER_MINUTE
+    assert training.outcome_wait_ms("5m", 60) == (1 + 12 * 5) * MS_PER_MINUTE
+    assert found.time_ms[i] + training.outcome_wait_ms("5m", 60) == START_MS + (start + 12 * 5 + 1) * MS_PER_MINUTE
 
     # the first minutes after the bar closed are read from the close itself, whatever the entry delay
     for k, minutes_on in enumerate(pev.FAST_MINUTES):
@@ -404,7 +410,7 @@ def test_the_study_measures_how_each_coin_answers(trained):
     assert five["coins"]["FOLA"]["lag_corr"] > 0.5 > abs(five["coins"]["SYNC"]["lag_corr"])
     # how fast the coins follow: the followers answer two to six minutes after the bar closed, SYNC inside it
     fast = five["fast"]
-    assert fast["minutes"] == list(pev.FAST_MINUTES) and set(fast["responses"]) == set(pev.BASE_PATTERNS)
+    assert fast["seconds"] == [60, 120, 180, 300] and set(fast["responses"]) == set(pev.BASE_PATTERNS)
     assert sum(group["n"] for group in fast["responses"].values()) == fast["all"]["n"] == five["events"]
     late = five["coins"]["FOLA"]["fast"]
     assert abs(late["moves"][0]) < 0.0003 < late["moves"][1] < late["moves"][2] < late["moves"][3]
@@ -412,7 +418,7 @@ def test_the_study_measures_how_each_coin_answers(trained):
     same = five["coins"]["SYNC"]["fast"]
     assert same["same_bar"] > 0.004 and max(abs(move) for move in same["moves"]) < 0.0003
     assert same["same_bar"] == pytest.approx(0.9 * same["leader_same_bar"], rel=0.1)
-    assert study["settings"]["delay_minutes"] == 1 and study["summary"]["delay_minutes"] == 1
+    assert study["settings"]["delay_seconds"] == 60 and study["summary"]["delay_seconds"] == 60
     clear = [f for f in study["findings"] if f["strength"] == "clear"]
     assert clear and {f["coin"] for f in clear} <= set(FOLLOWERS) and clear[0]["kind"] == "continues"
     assert "the same way as Bitcoin" in clear[0]["text"] and study["summary"]["headline"] == clear[0]["text"]
@@ -512,36 +518,52 @@ def test_training_needs_a_study_and_enough_history(minute_store, tmp_path):
     with pytest.raises(ValueError, match="study was not found"):
         training.run("a-20240101-000000", {}, SETTINGS, base=tmp_path, data_store=minute_store)
     study = analysis.run(PERIOD, {**SETTINGS, "timeframes": ["5m"]}, base=tmp_path, data_store=minute_store)
+    days5 = analysis.run({**PERIOD, "end": "2024-01-05"}, {**SETTINGS, "timeframes": ["5m"]}, base=tmp_path, data_store=minute_store)
     with pytest.raises(ValueError, match="shorter than the first training span"):
-        training.run(study["id"], {}, {**SETTINGS, "min_train_days": 90}, base=tmp_path, data_store=minute_store)
+        training.run(days5["id"], {}, SETTINGS, base=tmp_path, data_store=minute_store)
+    days12 = analysis.run({**PERIOD, "end": "2024-01-12"}, {**SETTINGS, "timeframes": ["5m"]}, base=tmp_path, data_store=minute_store)
     with pytest.raises(ValueError, match="too little history"):
-        training.run(study["id"], {}, {**SETTINGS, "min_train_days": 58}, base=tmp_path, data_store=minute_store)
+        training.run(days12["id"], {}, SETTINGS, base=tmp_path, data_store=minute_store)
     assert store.listing("training", tmp_path) == []       # nothing half-finished is left behind
     assert not list((store.root(tmp_path) / "trainings").glob("*"))
+    # a history too short for months is tested week by week, as the paper tests its one-month periods
+    assert training.test_plan(START_MS, START_MS + 60 * MS_PER_DAY, SETTINGS) == {
+        "min_train_days": 20, "test_days": 10, "min_days": stats.MIN_DAYS}
+    weekly = training.test_plan(START_MS, START_MS + 30 * MS_PER_DAY, {"min_train_days": 120, "test_days": 30})
+    assert weekly == {"min_train_days": 12, "test_days": 7, "min_days": 10}
+    doc = training.run(study["id"], {}, {**SETTINGS, "min_train_days": 120, "test_days": 30}, base=tmp_path,
+                       data_store=minute_store)
+    assert doc["settings"]["test_days"] == 7 and doc["settings"]["min_train_days"] == 24 and doc["data"]["test_months"] == 5
+    assert doc["rules"]["min_days"] == doc["settings"]["min_days"] == stats.MIN_DAYS and doc["summary"]["test_days"] == 7
+    assert doc["summary"]["edges"] >= 2                    # the planted follow-through is found week by week too
+    store.delete("training", doc["id"], tmp_path)
     for bad in ({**PERIOD, "coins": ["BTC"]}, {**PERIOD, "end": START}, {**PERIOD, "threshold": 0.5},
-                {**PERIOD, "timeframes": ["2h"]}, {**PERIOD, "delay_minutes": 5}):
+                {**PERIOD, "timeframes": ["2h"]}, {**PERIOD, "timeframes": ["1h"]}, {**PERIOD, "delay_minutes": 5},
+                {**PERIOD, "delay_seconds": 30}):               # half a minute cannot be entered on a path of minutes
         with pytest.raises(ValueError):
             analysis.clean_settings(bad, SETTINGS)
 
 
 def test_the_entry_delay_is_chosen_in_the_study_and_kept_by_every_step(minute_store, tmp_path):
     """A study that enters at the close of the bar: training, the strategy and the live read-out enter there too."""
-    assert analysis.clean_settings(PERIOD, SETTINGS)["delay_minutes"] == 1                   # the configured one
-    at_close = {**PERIOD, "timeframes": ["5m"], "delay_minutes": 0}
-    assert analysis.clean_settings(at_close, SETTINGS)["delay_minutes"] == 0
+    assert analysis.clean_settings(PERIOD, SETTINGS)["delay_seconds"] == 60                  # the configured one
+    assert analysis.clean_settings({**PERIOD, "delay_minutes": 2}, SETTINGS)["delay_seconds"] == 120   # as older callers say it
+    at_close = {**PERIOD, "timeframes": ["5m"], "delay_seconds": 0}
+    assert analysis.clean_settings(at_close, SETTINGS)["delay_seconds"] == 0
     study = analysis.run(at_close, SETTINGS, base=tmp_path, data_store=minute_store)
-    later = analysis.run({**at_close, "delay_minutes": 1}, SETTINGS, base=tmp_path, data_store=minute_store)
-    assert study["settings"]["delay_minutes"] == 0 and study["summary"]["delay_minutes"] == 0
+    later = analysis.run({**at_close, "delay_seconds": 60}, SETTINGS, base=tmp_path, data_store=minute_store)
+    assert study["settings"]["delay_seconds"] == 0 and study["summary"]["delay_seconds"] == 0
     # the first minutes after the close do not depend on the entry; the move from the entry does
     quick, slow = (doc["timeframes"]["5m"]["coins"]["FOLA"] for doc in (study, later))
     assert quick["fast"] == slow["fast"] and quick["up"]["moves"] != slow["up"]["moves"]
     doc = training.run(study["id"], {}, SETTINGS, base=tmp_path, data_store=minute_store)
-    assert doc["settings"]["delay_minutes"] == 0 and doc["summary"]["delay_minutes"] == 0
+    assert doc["settings"]["delay_seconds"] == 0 and doc["summary"]["delay_seconds"] == 0
     cases = training.load_cases(doc["id"], "5m", tmp_path)
     assert ((cases["entry_idx"] + 1) % 5 == 0).all()                    # the last minute of the impact bar
     strategy = builder.run(doc["id"], {"patterns": [{"timeframe": "5m", "pattern": "up_in_step"}]}, SETTINGS,
                            base=tmp_path, data_store=minute_store)
-    assert strategy["settings"]["delay_minutes"] == 0 and strategy["summary"]["delay_minutes"] == 0
+    assert strategy["settings"]["delay_seconds"] == 0 and strategy["summary"]["delay_seconds"] == 0
+    assert strategy["settings"]["base"] == "1m"
     assert strategy["items"][0]["status"] == "ok" and strategy["summary"]["threshold"] == 2.5
 
 
@@ -681,13 +703,13 @@ def test_the_grid_is_checked_and_counted():
     assert (plans[:, 1] < plans[:, 2]).all() and (plans[:, 2] < plans[:, 3]).all()
     assert builder.levels(grid, "stops") == pytest.approx(np.array([[0.5, 1.0]]) * np.sqrt([[3.0], [6.0]]))
     root = 6 ** 0.5                                       # distances grow with the square root of the holding time
-    described = builder.describe_plan(plans[-1], -1, grid, 0.004, 5)
+    described = builder.describe_plan(plans[-1], -1, grid, 0.004, 300)
     ladder = described["ladder"]
     assert described["side"] == "sell" and ladder["hold_bars"] == 6 and ladder["breakeven"] and ladder["min_confidence"] == 0.55
     assert ladder["stop_x"] == 1 and ladder["targets_x"] == [1, 2, 3]
     assert ladder["stop"] == pytest.approx(root) and ladder["targets"] == pytest.approx([root, 2 * root, 3 * root])
     assert described["typical"]["hold_move"] == pytest.approx(0.004 * root)
-    assert described["typical"]["stop"] == pytest.approx(0.004 * root) and described["typical"]["hold_minutes"] == 30
+    assert described["typical"]["stop"] == pytest.approx(0.004 * root) and described["typical"]["hold_seconds"] == 1800
     prices = builder.ladder_prices(100.0, 0.004, -1, ladder)
     assert prices["stop"] == pytest.approx(100 + 0.4 * root)
     assert prices["targets"] == pytest.approx([100 - 0.4 * root, 100 - 0.8 * root, 100 - 1.2 * root])
@@ -749,7 +771,7 @@ def test_a_strategy_needs_known_patterns_and_enough_cases(trained, minute_store)
 def hand_bars(rows: list[tuple[float, float, float, float]], timeframe: str = "5m") -> pbars.Bars:
     """Bars of one coin from (open, high, low, close); five-minute bars unless told otherwise."""
     data = np.array(rows, dtype=np.float64)
-    step = pbars.TIMEFRAMES[timeframe] * MS_PER_MINUTE
+    step = pbars.step_ms(timeframe)
     return pbars.Bars(timeframe, np.arange(len(rows), dtype=np.int64) * step, ["X"],
                       *(data[:, i:i + 1].copy() for i in range(4)), np.ones((len(rows), 1)))
 
@@ -761,7 +783,7 @@ def hand_events(timeframe: str, at: list[int]) -> pev.Events:
     patterns[:, pev.PATTERN_KEYS.index("up_in_step")] = True
     return pev.Events(
         timeframe=timeframe, symbols=["X"], leader="BTC", threshold=2.5, bar=bar, col=np.zeros(n, dtype=np.int64),
-        time_ms=(bar + 1) * pbars.TIMEFRAMES[timeframe] * MS_PER_MINUTE, direction=np.ones(n, dtype=np.int8),
+        time_ms=(bar + 1) * pbars.step_ms(timeframe), direction=np.ones(n, dtype=np.int8),
         unit=np.full(n, 0.01), coin_ret=np.zeros(n), lead_ret=np.full(n, 0.01),
         features=np.zeros((n, len(pev.FEATURES))), patterns=patterns)
 
@@ -808,31 +830,31 @@ def test_live_enters_where_the_backtest_did_and_a_coin_holds_one_trade_at_a_time
                                calibration={"p": [0.0, 1.0], "rate": [0.0, 1.0]}, weights=list(W), cost=0.001, delay=delay)
 
     # five-minute bars: the minutes inside a bar are not fetched, so the open of the next bar stands in for the entry
-    five = read("5m", [0], 1)[0]
+    five = read("5m", [0], 60)[0]
     assert five["entry"] == 100 and five["state"] == "timed" and five["bars_in"] == 4
     assert five["result"] == pytest.approx(0.002 - 0.001) and "last_bar" not in five
-    assert five["expires_ms"] == five["time_ms"] + (1 + 4 * 5) * MS_PER_MINUTE and five["entry_delay_minutes"] == 1
+    assert five["expires_ms"] == five["time_ms"] + (1 + 4 * 5) * MS_PER_MINUTE and five["entry_delay_seconds"] == 60
     # one-minute bars: a minute after the close is the close of the next bar, and the trade is followed from there
-    one = read("1m", [0], 1)[0]
+    one = read("1m", [0], 60)[0]
     assert one["entry"] == 100.3 and not one["fresh"] and one["state"] == "timed"
     assert one["result"] == pytest.approx(100.2 / 100.3 - 1 - 0.001)
     assert one["expires_ms"] == one["time_ms"] + (1 + 4) * MS_PER_MINUTE
     assert read("1m", [0], 0)[0]["entry"] == 100                       # with no delay: the open of the next bar
-    waiting = read("1m", [6], 1)[0]                                    # the bar has just closed: the entry is a minute away
+    waiting = read("1m", [6], 60)[0]                                    # the bar has just closed: the entry is a minute away
     assert waiting["fresh"] and waiting["state"] == "new" and waiting["entry"] == 100.2
-    entered = read("1m", [5], 1)[0]                                    # entered at the close of the newest bar
+    entered = read("1m", [5], 60)[0]                                    # entered at the close of the newest bar
     assert not entered["fresh"] and entered["state"] == "open" and entered["bars_in"] == 0
     assert entered["entry"] == 100.2 and entered["running"] == pytest.approx(-0.001)
 
     # the trade of bar 0 lasts until bar 4 closes: the case of bar 2 comes while it is open and is left out
-    taken = read("5m", [0, 2, 4], 1)
+    taken = read("5m", [0, 2, 4], 60)
     assert [s["age_bars"] for s in taken] == [2, 6] and all(s["passes"] for s in taken)
     # on one-minute bars with a minute's delay it is entered and ended a bar later: the case of bar 3 is too
     # early, the case of bar 4 is entered at the close of bar 5, just as the first trade ends
-    assert [s["age_bars"] for s in read("1m", [0, 3, 4], 1)] == [2, 6]
+    assert [s["age_bars"] for s in read("1m", [0, 3, 4], 60)] == [2, 6]
     # cases the strategy passes on take no trade, so they block nothing
     picky = {**item, "ladder": {**LADDER, "min_confidence": 0.95}}
-    passed = read("5m", [0, 2, 4], 1, picky)
+    passed = read("5m", [0, 2, 4], 60, picky)
     assert len(passed) == 3 and not any(s["passes"] for s in passed)
 
 
@@ -886,6 +908,97 @@ def test_live_reads_what_it_can_when_a_coin_or_the_leader_is_missing(trained):
     down = live.read(trained["strategy"], trained["training"], fake_fetch(frames, missing=("BTC",)), now_ms,
                      base=trained["base"])
     assert set(down["errors"]) == set(TFS) and down["signals"] == [] and "BTC" in down["errors"]["5m"]
+
+
+# --------------------------------------------------------------------------- one-second bars
+def test_every_step_runs_on_one_second_bars(tmp_path):
+    """Twelve days of seconds: LATE repeats Bitcoin's move two seconds later, SYNC in the same second."""
+    seconds = 12 * 86_400
+    rng = np.random.default_rng(17)
+    btc = rng.normal(0.0, 0.00002, seconds)
+    jumps = rng.random(seconds) < 0.01
+    btc[jumps] += rng.choice([-1.0, 1.0], int(jumps.sum())) * 0.003
+    btc[-1] += 0.006                                            # a jump in the last second, for the live read-out
+    returns = {"BTC": btc, "LATE": 0.9 * np.concatenate([np.zeros(2), btc[:-2]]) + rng.normal(0.0, 0.00002, seconds),
+               "SYNC": 0.9 * btc + rng.normal(0.0, 0.00002, seconds)}
+    ts = START_MS + np.arange(seconds, dtype=np.int64) * 1000
+    frames = {}
+    root = tmp_path / "binance_spot_1s"
+    for i, (sym, r) in enumerate(returns.items()):
+        close = 100.0 * (i + 1) * np.exp(np.cumsum(r))
+        open_ = np.concatenate([[100.0 * (i + 1)], close[:-1]])
+        frames[sym] = pl.DataFrame({"open_time": ts, "open": open_, "high": np.maximum(open_, close), "low": np.minimum(open_, close),
+                                    "close": close, "volume": np.ones(seconds), "quote_volume": np.full(seconds, 1000.0),
+                                    "trades": rng.poisson(3.0, seconds).astype(np.int64)})
+        dl._write_month(root / f"{sym}USDT", f"{sym}USDT", "2024-01", [frames[sym]], "1s")
+    end = "2024-01-12"
+    assert [row["symbol"] for row in dl.stored_list(store=root, interval="1s")] == ["BTC", "LATE", "SYNC"]
+    assert dl.coverage(["LATE"], START, end, store=root, interval="1s")["LATE"]["coverage"] == 1.0
+    assert dl.archive_url("BTCUSDT", "monthly", "2024-03", "1s").endswith("/klines/BTCUSDT/1s/BTCUSDT-1s-2024-03.zip")
+
+    market = pbars.load_market(list(returns), START, end, ["1s", "1m"], store=root)
+    one, minute = market.bars["1s"], market.bars["1m"]
+    assert market.base == "1s" and market.minutes.step_ms == 1000 and market.minutes.n == seconds == one.n_bars
+    assert market.minutes.close is one.close and one.close.dtype == np.float32      # the seconds are the path: one copy
+    assert minute.n_bars == seconds // 60 and minute.close[7, 1] == pytest.approx(frames["LATE"]["close"][7 * 60 + 59], rel=1e-6)
+    assert market.minutes.steps("1m") == 60 and market.end_ms == START_MS + seconds * 1000
+    with pytest.raises(ValueError, match="cannot be built"):
+        pbars.load_market(list(returns), START, end, ["1s"], store=root, base="1m")
+
+    found = pev.add_outcomes(pev.find(one, "BTC", 2.5), market.minutes, delay=1)
+    i = 50
+    assert found.n > 5000 and found.entry_idx[i] == found.bar[i] + 1 and found.after.shape == (found.n, 8)
+    assert found.time_ms[i] == START_MS + (found.bar[i] + 1) * 1000
+    assert found.fwd[i, 0] == pytest.approx(np.log(float(one.close[found.bar[i] + 2, found.col[i]]) / found.entry[i]), abs=1e-6)
+
+    seen = delay.structure(market, "BTC", START, end, store=root)
+    assert seen["unit"] == "second" and seen["late_window"] == 60 and seen["late"] == ["LATE"]
+    late = seen["coins"]["LATE"]
+    assert late["xcorr"][seen["lags"].index(2)] > 0.8 and abs(late["xcorr"][seen["lags"].index(0)]) < 0.05
+    assert late["late_share"] > 0.9 and seen["coins"]["SYNC"]["late_share"] < 0.1
+    assert late["trades_per_day"] == pytest.approx(3 * 86_400, rel=0.02)
+
+    settings = {**SETTINGS, "timeframes": ["1s", "1m"], "delay_seconds": 1}
+    asked = {"coins": ["LATE", "SYNC"], "start": START, "end": end}
+    with pytest.raises(ValueError, match="1-second bars"):
+        analysis.clean_settings({**asked, "end": "2024-06-30"}, settings)
+    assert analysis.clean_settings(asked, settings)["delay_seconds"] == 1          # a second is a step of this path
+    study = analysis.run(asked, settings, base=tmp_path, data_store=root)
+    assert study["data"]["base"] == "1s" and study["settings"]["timeframes"] == ["1s", "1m"]
+    fast = study["timeframes"]["1s"]["fast"]
+    assert fast["seconds"] == [1, 2, 3, 5, 10, 30, 60, 300]
+    moves = study["timeframes"]["1s"]["coins"]["LATE"]["fast"]["moves"]
+    assert abs(moves[0]) < 0.0002 and moves[1] > 0.0008 and moves[2] == pytest.approx(moves[1], abs=0.0003)   # all of it in second two
+    assert study["delay"]["late"] == ["LATE"] and study["delay"]["unit"] == "second"
+
+    doc = training.run(study["id"], {}, settings, base=tmp_path, data_store=root)
+    assert doc["settings"]["test_days"] == 7 and doc["data"]["test_months"] == 1 and doc["settings"]["delay_seconds"] == 1
+    second = doc["timeframes"]["1s"]
+    assert second["auc"] > 0.7 and second["scored"] > 1000
+    best = second["patterns"][0]
+    assert best["oos"]["edge"] and best["oos"]["net"] > 0.0003 and best["by_coin"]["LATE"]["net"] > 0.0003
+
+    strategy = builder.run(doc["id"], {"patterns": [{"timeframe": "1s", "pattern": best["key"]}]}, settings,
+                           base=tmp_path, data_store=root)
+    item = strategy["items"][0]
+    assert item["status"] == "ok" and strategy["settings"]["base"] == "1s" and strategy["settings"]["delay_seconds"] == 1
+    assert item["typical"]["hold_seconds"] == item["ladder"]["hold_bars"] and item["in_sample"]["net"] > 0.0003
+    assert 0 < item["in_sample"]["avg_minutes"] <= item["ladder"]["hold_bars"] / 60
+
+    # seconds are not watched live: a poll of a thousand bars cannot carry them, and the read-out says so
+    asked = []
+    out = live.read(strategy, doc, lambda pair, interval, limit: asked.append(interval), START_MS + seconds * 1000 + 200,
+                    base=tmp_path)
+    assert out["unwatched"] == ["1s"] and out["timeframes"] == {} and out["signals"] == [] and asked == []
+
+
+def test_ten_minute_bars_are_read_live_from_five_minute_klines():
+    rows = [[k * 300_000, 100 + k, 101 + k, 99 + k, 100.5 + k, 2.0, 0, 10.0, 0, 0, 0, 0] for k in range(1, 8)]
+    merged = live.merge_klines(rows, 2, 600_000)
+    assert [row[0] for row in merged] == [600_000, 1_200_000, 1_800_000]      # the lone first half is left out
+    assert merged[0][1] == 102 and merged[0][2] == 104 and merged[0][3] == 101 and merged[0][4] == 103.5 and merged[0][7] == 20.0
+    assert len(live.merge_klines(rows[:-1], 2, 600_000)) == 3 and live.merge_klines(rows[:-1], 2, 600_000)[-1][4] == 106.5
+    assert pbars.LIVE_SOURCE["10m"] == ("5m", 2) and set(pbars.LIVE_SOURCE) == set(pbars.TIMEFRAMES)
 
 
 # --------------------------------------------------------------------------- downloads from the listing day
@@ -979,7 +1092,7 @@ def client(minute_store, tmp_path, monkeypatch):
 
 def test_pipeline_api_from_study_to_live_signals(client):
     options = client.get("/api/pipeline/options").json()
-    assert options["defaults"]["cost_bps"] == 5 and options["timeframes"] == ["1m", "5m", "15m", "30m", "1h"]
+    assert options["defaults"]["cost_bps"] == 5 and options["timeframes"] == ["1s", "1m", "5m", "10m", "15m"]
     assert {row["symbol"] for row in options["stored"]} == set(SYMBOLS) and options["stored"][0]["first"] == START
     assert set(options["patterns"]) == set(pev.PATTERN_KEYS) and options["ref_horizon"] == pev.REF_HORIZON
     cover = client.get("/api/pipeline/coverage", params={"coins": "BTC,FOLA", "start": START, "end": END}).json()

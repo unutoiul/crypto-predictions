@@ -71,7 +71,7 @@ function StrategyReport({ strategy, onLive }) {
     <>
       <SectionCard
         title="What the backtest says"
-        subtitle={`For each pattern the builder searched ${intFmt(settings.plans)} trade plans. Each test month was traded with the plan that was best on the months before it, entered ${entryText(settings.delay_minutes)} and followed on the one-minute path, with ${pct(settings.cost_bps / 1e4, 2, false)} taken off every trade.`}
+        subtitle={`For each pattern the builder searched ${intFmt(settings.plans)} trade plans. Each test month was traded with the plan that was best on the months before it, entered ${entryText(settings)} and followed on the one-minute path, with ${pct(settings.cost_bps / 1e4, 2, false)} taken off every trade.`}
         actions={(
           <Button variant="contained" endIcon={<ArrowForwardIcon />} onClick={onLive} disabled={built.length === 0} sx={{ textTransform: 'none' }}>
             Watch this strategy live
@@ -223,7 +223,7 @@ function Strategies({ onAddLog, onNavigate }) {
                 <Select labelId="strategy-training" label="Training" value={trainingId} onChange={(e) => select('training', e.target.value)}>
                   {trainings.map((item) => (
                     <MenuItem key={item.id} value={item.id}>
-                      {idTime(item.id)} · {coinsText(item.coins, 2)} · {(item.timeframes || []).join(', ')} · impacts from {times(item.threshold)} · entry {entryShort(item.delay_minutes)} · {item.edges} of {item.patterns} patterns paid
+                      {idTime(item.id)} · {coinsText(item.coins, 2)} · {(item.timeframes || []).join(', ')} · impacts from {times(item.threshold)} · entry {entryShort(item)} · {item.edges} of {item.patterns} patterns paid
                     </MenuItem>
                   ))}
                 </Select>

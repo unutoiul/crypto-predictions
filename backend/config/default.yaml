@@ -2,14 +2,14 @@
 # Copy the keys you want to change into your own file and point CC_CONFIG at it (see example_config.yaml).
 
 # Steps 2 to 5: study -> training -> strategies -> live signals.
-# The one-minute bars downloaded in step 1 are the path; 5m / 15m / 30m / 1h bars are built from them.
+# The bars downloaded in step 1 are the path: one-minute bars for 1m / 5m / 10m / 15m, one-second bars when 1s is studied.
 pipeline:
   leader: BTC
   coins: [ETH, SOL, XRP, BNB, DOGE, LINK, LTC, SUI, PEPE, TRX, NEAR, UNI, ZEC]  # suggested when nothing is stored yet
   history_days: 730    # suggested period: the first four months only train, the rest is tested month by month
-  timeframes: [1m, 5m, 15m, 30m, 1h]
+  timeframes: [1m, 5m, 10m, 15m]   # 1s can be ticked too: it needs the one-second download and a period of two months at most
   threshold: 2.5       # a bar is an impact when Bitcoin moves this many times its typical bar move
-  delay_minutes: 1     # entry this long after the bar closes: time to see the signal and place the order
+  delay_seconds: 60    # entry this long after the bar closes: time to see the signal and place the order
   cost_bps: 25         # a round trip: two taker fees of 0.10% plus the spread
   min_train_days: 120
   test_days: 30        # each test month is scored by a model trained only on the data before it

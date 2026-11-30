@@ -37,7 +37,7 @@ function Overview({ study }) {
       {SIDES.map((side) => (
         <Grid item xs={12} lg={6} key={side.key}>
           <SectionTitle title={side.label}
-            note={`Average move of each coin over the ${first.ref_horizon} bars after the entry, ${entryText(study.settings.delay_minutes)}.`} />
+            note={`Average move of each coin over the ${first.ref_horizon} bars after the entry, ${entryText(study.settings)}.`} />
           <HeatGrid corner="coin \ bars"
             columns={tfs.map((tf) => `${tf} · next ${barsToTime(tf, first.ref_horizon)}`)}
             rows={rows(side)} format={(value) => pct(value, 2)} edges={SHARE_EDGES}
@@ -69,7 +69,7 @@ function TimeframeDetail({ study, tf }) {
       <Grid container spacing={3}>
         <Grid item xs={12} lg={5}>
           <SectionTitle title="What followed, all coins"
-            note={`Average move from the entry (${entryText(study.settings.delay_minutes)}), by bars held. One bar is ${barsToTime(tf, 1)}.`} />
+            note={`Average move from the entry (${entryText(study.settings)}), by bars held. One bar is ${barsToTime(tf, 1)}.`} />
           <Chart options={xyOptions({
             series: SIDES.map((side, i) => ({
               name: side.label, color: i === 0 ? CHART_COLORS.accent : CHART_COLORS.alternate, points: path(side), markers: true,
@@ -133,7 +133,7 @@ function StudyReport({ study, onTrain, costBps }) {
     <>
       <SectionCard
         title="What the study found"
-        subtitle={`${settings.coins.length} coins against ${settings.leader}, ${settings.start} to ${summary.end}. An impact is a ${settings.leader} bar of at least ${settings.threshold} times its usual move; a trade is entered ${entryText(settings.delay_minutes)}.`}
+        subtitle={`${settings.coins.length} coins against ${settings.leader}, ${settings.start} to ${summary.end}. An impact is a ${settings.leader} bar of at least ${settings.threshold} times its usual move; a trade is entered ${entryText(settings)}.`}
         actions={onTrain && (
           <Button variant="contained" endIcon={<ArrowForwardIcon />} onClick={onTrain} sx={{ textTransform: 'none' }}>
             Train on this study

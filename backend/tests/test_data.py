@@ -85,7 +85,7 @@ def _month_frame(n: int = 100) -> pl.DataFrame:
 def test_download_uses_monthly_archive_and_then_the_cache(tmp_path, monkeypatch):
     calls = []
 
-    def fake_archive(pair, granularity, stamp):
+    def fake_archive(pair, granularity, stamp, interval="1m"):
         calls.append((pair, granularity, stamp))
         return _month_frame(), {"source": granularity, "stamp": stamp, "url": "x", "sha256": "abc",
                                 "checksum_verified": True, "rows": 100}
@@ -107,7 +107,7 @@ def test_download_uses_monthly_archive_and_then_the_cache(tmp_path, monkeypatch)
 def test_download_falls_back_to_daily_archives(tmp_path, monkeypatch):
     seen = []
 
-    def fake_archive(pair, granularity, stamp):
+    def fake_archive(pair, granularity, stamp, interval="1m"):
         seen.append((granularity, stamp))
         if granularity == "monthly":
             return None

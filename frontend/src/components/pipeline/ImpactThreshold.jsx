@@ -17,7 +17,10 @@ const VERDICTS = {
   rare: { label: 'Too rare for an edge', color: 'warning' },
   few: { label: 'Too few to train', color: 'warning' },
   short: { label: 'Period too short', color: 'default' },
+  many: { label: 'Too many: raise the number', color: 'warning' },
 };
+// cases of one timeframe a run can hold in memory with room to spare: every case carries its inputs
+const MAX_CASES = 3000000;
 
 const COLUMNS = [
   { label: 'Bars', align: 'left' },
@@ -44,6 +47,7 @@ const COLUMNS = [
 /** What the next steps make of one timeframe at the threshold with index `at` of the grid. */
 function verdictOf(info, at, rules) {
   if (info.too_short) return 'short';
+  if (info.impacts[at] * (info.coins || 1) > MAX_CASES) return 'many';
   if (info.scored_cases[at] < rules.min_train_cases) return 'few';
   if (info.scored_days[at] < rules.min_days) return 'rare';
   return 'ok';
@@ -52,7 +56,7 @@ function verdictOf(info, at, rules) {
 /** One sentence per timeframe that will not carry through the chain. */
 function warnings(preview, shown, at) {
   const { rules } = preview;
-  const of = (key) => shown.filter((tf) => verdictOf(preview.timeframes[tf], at, rules) === key);
+  const of = (key) => shown.filter((tf) => verdictOf({ ...preview.timeframes[tf], coins: preview.coins }, at, rules) === key);
   const out = [];
   if (of('short').length) {
     out.push(`The study leaves out ${of('short').join(', ')}: the period has fewer than the ${intFmt(preview.timeframes[of('short')[0]].bars_needed)} bars it needs.`);
@@ -61,6 +65,9 @@ function warnings(preview, shown, at) {
     out.push(`The period is shorter than the ${preview.min_train_days} days Training only learns from, so it has no month left to test.`);
   } else if (of('few').length) {
     out.push(`Training would stop with an error: ${of('few').map((tf) => `${tf} has ${intFmt(preview.timeframes[tf].scored_cases[at])}`).join(', ')} cases in the months it can test, and it needs ${intFmt(rules.min_train_cases)} on every timeframe.`);
+  }
+  if (of('many').length) {
+    out.push(`On ${of('many').join(', ')} bars this number gives more than ${intFmt(MAX_CASES)} cases: the study and the training would need several gigabytes of memory and many minutes. On one-second bars a small move is common, so an impact has to be larger: raise the number until the table says “Enough”.`);
   }
   const rare = of('rare');
   if (rare.length) {
@@ -152,7 +159,7 @@ function ImpactThreshold({ value, onChange, leader, coins, start, end, timeframe
           <DataTable columns={COLUMNS}>
             {shown.map((tf) => {
               const info = preview.timeframes[tf];
-              const verdict = VERDICTS[verdictOf(info, at, preview.rules)];
+              const verdict = VERDICTS[verdictOf({ ...info, coins: preview.coins }, at, preview.rules)];
               const chip = <Chip size="small" label={verdict.label} color={verdict.color} variant={verdict.color === 'success' ? 'outlined' : 'filled'} />;
               if (info.too_short) {
                 return (
@@ -184,7 +191,7 @@ function ImpactThreshold({ value, onChange, leader, coins, start, end, timeframe
           <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.75 }}>
             Counted on {preview.leader}&apos;s stored bars from {preview.start} to {preview.end}, with {preview.coins}{' '}
             coin{preview.coins === 1 ? '' : 's'} ticked. Training learns on the first {preview.min_train_days} days
-            and tests the {preview.test_months} month{preview.test_months === 1 ? '' : 's'} after them. The study gives
+            and tests the {preview.test_months} {(preview.test_days || 30) < 28 ? 'week' : 'month'}{preview.test_months === 1 ? '' : 's'} after them. The study gives
             the exact numbers.
           </Typography>
           {notes.length > 0 && (

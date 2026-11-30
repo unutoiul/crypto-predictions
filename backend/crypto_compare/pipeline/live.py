@@ -15,14 +15,18 @@ from typing import Any, Callable
 import numpy as np
 
 from ..ml_model import BinaryModel
-from ..utils import MS_PER_MINUTE, pair_symbol
+from ..utils import pair_symbol
 from . import store
-from .bars import TIMEFRAMES, Bars, bars_from_klines
+from .bars import LIVE_SOURCE, TIMEFRAMES, Bars, bars_from_klines, step_ms
 from .builder import ladder_prices
-from .events import BASE_PATTERNS, FEATURES, PATTERN_KEYS, WARMUP, Events, find, impact_scores, pattern_labels
+from .events import (BASE_PATTERNS, FEATURES, PATTERN_KEYS, WARMUP, Events, entry_delay_seconds, find, impact_scores,
+                     pattern_labels)
 from .training import calibrated
 
 KLINES = 1000            # bars fetched per coin: the warm-up plus the window that is watched
+# One-second bars are not read live. The exchange hands out a thousand bars a request, and the usual
+# move of a second is measured over hours of them; watching seconds needs a streaming feed, not a poll.
+NOT_LIVE = ("1s",)
 WATCH_BARS = 96          # signals from this many bars back are shown and followed
 MONITOR_BARS = 48        # the leader's last moves shown beside the threshold
 
@@ -33,9 +37,12 @@ _models: dict[tuple[str, str], BinaryModel] = {}
 
 def fetch_bars(symbols: list[str], timeframe: str, fetch: Fetch, now_ms: int, quote: str = "USDT") -> Bars:
     """The latest closed bars of ``symbols`` (the leader first) on one clock."""
+    interval, group = LIVE_SOURCE[timeframe]
+
     def one(symbol: str) -> list[list[Any]] | None:
         try:
-            return fetch(pair_symbol(symbol, quote), timeframe, KLINES)
+            rows = fetch(pair_symbol(symbol, quote), interval, KLINES)
+            return rows if group == 1 or not rows else merge_klines(rows, group, step_ms(timeframe))
         except Exception:
             return None     # one coin failing must not blank the screen; it is simply left out
 
@@ -44,6 +51,26 @@ def fetch_bars(symbols: list[str], timeframe: str, fetch: Fetch, now_ms: int, qu
     if not raw[symbols[0]]:
         raise RuntimeError(f"no recent {timeframe} bars for {symbols[0]}")
     return bars_from_klines(raw, timeframe, now_ms)
+
+
+def merge_klines(rows: list[list[Any]], group: int, step: int) -> list[list[Any]]:
+    """Klines of a shorter interval joined into bars of ``step`` ms (10-minute bars from 5-minute ones).
+
+    Only a bar whose ``group`` parts are all there is kept, except the newest, which may still be forming.
+    """
+    out: dict[int, list[list[Any]]] = {}
+    for row in rows:
+        out.setdefault(int(row[0]) // step * step, []).append(row)
+    newest = max(out) if out else 0
+    merged = []
+    for opened in sorted(out):
+        parts = out[opened]
+        if len(parts) < group and opened != newest:
+            continue
+        merged.append([opened, parts[0][1], max(float(p[2]) for p in parts), min(float(p[3]) for p in parts),
+                       parts[-1][4], sum(float(p[5]) for p in parts), opened + step - 1,
+                       sum(float(p[7]) for p in parts), 0, 0, 0, 0])
+    return merged
 
 
 def _model(training_id: str, timeframe: str, base: Path | None) -> BinaryModel:
@@ -103,7 +130,7 @@ def follow_trade(bars: Bars, col: int, first: int, entry: float, unit: float, si
 def monitor(bars: Bars, leader: str, threshold: float) -> dict[str, Any]:
     """The leader's latest bar against the impact threshold."""
     move, score = impact_scores(bars, leader)
-    step = TIMEFRAMES[bars.timeframe] * MS_PER_MINUTE
+    step = bars.step_ms
     last = bars.n_bars - 1
     b = bars.index(leader)
     latest = float(score[last]) if np.isfinite(score[last]) else None
@@ -125,16 +152,15 @@ def signals_of(bars: Bars, events: Events, p_up: np.ndarray, items: list[dict[st
                delay: int = 0) -> list[dict[str, Any]]:
     """Every watched event that belongs to one of the strategy's patterns, newest first.
 
-    The read-out trades the way the backtest did. The entry is ``delay`` minutes after the bar
-    closed: on 1-minute bars that is the close of a later bar; on longer bars the minutes inside
-    a bar are not fetched, so the open of the next bar stands in for it. And a coin holds one
+    The read-out trades the way the backtest did. The entry is ``delay`` seconds after the bar
+    closed: when that is a whole number of bars it is the close of a later bar; otherwise the
+    path inside a bar is not fetched, so the open of the next bar stands in for it. And a coin holds one
     trade of a pattern at a time: a case that comes while the earlier trade is open is left out.
     (A trade that began before the watched bars is not known and cannot block one.)
     """
-    minutes = TIMEFRAMES[bars.timeframe]
-    step = minutes * MS_PER_MINUTE
+    step = bars.step_ms
     last = bars.n_bars - 1
-    shift = int(delay) // minutes          # whole bars between the close and the entry
+    shift = int(delay) // TIMEFRAMES[bars.timeframe]    # whole bars between the close and the entry
     out = []
     for item in items:
         side = 1 if item["side"] == "buy" else -1
@@ -169,8 +195,8 @@ def signals_of(bars: Bars, events: Events, p_up: np.ndarray, items: list[dict[st
                 "leader_move": float(np.expm1(events.lead_ret[i])), "coin_move": float(np.expm1(events.coin_ret[i])),
                 "entry": entry, "stop": prices["stop"], "targets": prices["targets"], "unit": unit,
                 "stop_pct": -ladder["stop"] * unit, "target_pcts": [t * unit for t in ladder["targets"]],
-                "hold_bars": ladder["hold_bars"], "entry_delay_minutes": int(delay),
-                "expires_ms": int(events.time_ms[i] + int(delay) * MS_PER_MINUTE + ladder["hold_bars"] * step),
+                "hold_bars": ladder["hold_bars"], "entry_delay_seconds": int(delay),
+                "expires_ms": int(events.time_ms[i] + int(delay) * 1000 + ladder["hold_bars"] * step),
                 "edge": bool(item["edge"]),
             }
             ended = None
@@ -231,10 +257,11 @@ def read(strategy: dict[str, Any], training: dict[str, Any], fetch: Fetch, now_m
     symbols = [settings["leader"]] + settings["coins"]
     cost = float(settings["cost_bps"]) / 1e4
     usable = [item for item in strategy["items"] if item.get("status") == "ok"]
-    wanted = [tf for tf in TIMEFRAMES if any(item["timeframe"] == tf for item in usable)
-              and (not timeframes or tf in timeframes)]
+    built = [tf for tf in TIMEFRAMES if any(item["timeframe"] == tf for item in usable)]
+    wanted = [tf for tf in built if tf not in NOT_LIVE and (not timeframes or tf in timeframes)]
     out: dict[str, Any] = {"strategy_id": strategy["id"], "now_ms": int(now_ms), "leader": settings["leader"],
-                           "timeframes": {}, "signals": [], "errors": {}}
+                           "timeframes": {}, "signals": [], "errors": {},
+                           "unwatched": [tf for tf in built if tf in NOT_LIVE]}
     for tf in wanted:
         try:
             bars = bars_of(tf) if bars_of else fetch_bars(symbols, tf, fetch, now_ms)
@@ -254,7 +281,7 @@ def read(strategy: dict[str, Any], training: dict[str, Any], fetch: Fetch, now_m
             out["timeframes"][tf]["last_impact"] = last_impact(bars, events, p_up, mine, calibration=calibration)
             out["signals"] += signals_of(bars, events, p_up, mine, calibration=calibration,
                                          weights=settings["ladder"]["weights"], cost=cost,
-                                         delay=int(settings.get("delay_minutes", 0)))
+                                         delay=entry_delay_seconds(settings))
         except Exception as exc:   # one timeframe failing leaves the others on the screen
             out["errors"][tf] = str(exc)
     out["signals"].sort(key=lambda s: (-s["time_ms"], -s["model_probability"]))

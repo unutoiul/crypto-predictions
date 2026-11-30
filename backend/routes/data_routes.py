@@ -24,6 +24,7 @@ class DownloadRequest(BaseModel):
     end: str = Field(..., description="Last day, YYYY-MM-DD (UTC)")
     force: bool = False
     from_listing: bool = Field(False, description="Start each symbol at its first day on Binance (or at start, if later)")
+    interval: str = Field("1m", pattern="^(1m|1s)$", description="Bar length to download: one-minute or one-second")
 
 
 @router.post("/download", status_code=202)
@@ -48,9 +49,11 @@ def start_download(req: DownloadRequest):
                 else:
                     starts[sym] = max(listed, start)
                     job.log(f"{sym}: on Binance since {listed}; downloading from {starts[sym]}")
-        job.log(f"{start} to {end} ({len(symbols)} symbols)")
+        job.log(f"{start} to {end} ({len(symbols)} symbols, {'one-second' if req.interval == '1s' else 'one-minute'} bars)")
+        # a month of one-second bars is 2.6 million rows a coin: two at a time keeps the memory in hand
         results = data_loader.download(
-            symbols, start, end, force=req.force, log=job.log, starts=starts,
+            symbols, start, end, force=req.force, log=job.log, starts=starts, interval=req.interval,
+            max_workers=2 if req.interval == "1s" else 4,
             progress=lambda done, total, sym: job.progress(done / total, "downloading", f"{sym} ({done} of {total})"),
         )
         problems = [item["symbol"] for item in results if item["status"] != "ok"]
@@ -60,4 +63,5 @@ def start_download(req: DownloadRequest):
         job.log("download finished" + (f"; problems with {', '.join(sorted(set(problems)))}" if problems else ""))
         return {"start": str(start), "end": str(end), "symbols": results, "problems": sorted(set(problems))}
 
-    return jobs.submit("download", f"Download {start} to {end}", work, pool="light", meta={"symbols": symbols})
+    return jobs.submit("download", f"Download {start} to {end}" + (" (one-second bars)" if req.interval == "1s" else ""),
+                       work, pool="light", meta={"symbols": symbols, "interval": req.interval})

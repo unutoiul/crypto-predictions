@@ -24,8 +24,10 @@ from ..ml_model import BinaryModel, classification_scores
 from ..utils import MS_PER_DAY, MS_PER_MINUTE, ms_to_iso, utc_now
 from . import store
 from .analysis import events_of
-from .bars import TIMEFRAMES, Market, load_market
-from .events import FEATURES, HORIZONS, PATTERN_KEYS, REF_HORIZON, Events, feature_labels, pattern_labels
+from .bars import TIMEFRAMES, Market, load_market, step_ms
+from .events import (FEATURES, HORIZONS, PATTERN_KEYS, REF_HORIZON, Events, entry_delay_seconds, feature_labels,
+                     pattern_labels)
+from . import stats
 from .stats import isotonic, rules, trade_summary
 
 MIN_TRAIN_CASES = 500     # cases a model needs before its first test month
@@ -51,9 +53,26 @@ def fold_windows(start_ms: int, end_ms: int, *, min_train_days: int, test_days: 
     return out
 
 
-def outcome_wait_ms(timeframe: str, delay: int = 0) -> int:
+def outcome_wait_ms(timeframe: str, delay_seconds: int = 0) -> int:
     """How long after an event its outcome is known: the entry delay, then the bars the trade is held."""
-    return (int(delay) + REF_HORIZON * TIMEFRAMES[timeframe]) * MS_PER_MINUTE
+    return int(delay_seconds) * 1000 + REF_HORIZON * step_ms(timeframe)
+
+
+def test_plan(start_ms: int, end_ms: int, defaults: dict[str, Any]) -> dict[str, int]:
+    """The first training span, the length of a test window and the days an edge needs, for a period.
+
+    A long history is tested month by month after four months that only train. One-second
+    bars cover a month or two: that is tested the way the paper tests it, week by week, after a
+    first span of 40% of the period (at least a week), and an edge then needs trades on 60% of
+    the tested days instead of on sixty of them.
+    """
+    days = (int(end_ms) - int(start_ms)) / MS_PER_DAY
+    train, test = int(defaults["min_train_days"]), int(defaults["test_days"])
+    if days >= train + 2 * test:
+        return {"min_train_days": train, "test_days": test, "min_days": stats.MIN_DAYS}
+    train = max(7, int(round(days * 0.4)))
+    tested = max(0.0, days - train)
+    return {"min_train_days": train, "test_days": 7, "min_days": max(5, min(stats.MIN_DAYS, int(tested * 0.6)))}
 
 
 def _model(settings: dict[str, Any]) -> BinaryModel:
@@ -70,7 +89,7 @@ def walk_forward(events: Events, windows: list[tuple[int, int]], settings: dict[
     trained for, keep NaN.
     """
     known = np.isfinite(events.follow)
-    wait = outcome_wait_ms(events.timeframe, settings.get("delay_minutes", 0))
+    wait = outcome_wait_ms(events.timeframe, entry_delay_seconds(settings))
     p = np.full(events.n, np.nan)
     fold = np.full(events.n, -1, dtype=np.int64)
     for k, (lo, hi) in enumerate(windows):
@@ -86,7 +105,7 @@ def walk_forward(events: Events, windows: list[tuple[int, int]], settings: dict[
 
 
 def probability_groups(p_up: np.ndarray, gross: np.ndarray, time_ms: np.ndarray, fold: np.ndarray,
-                       cost: float) -> tuple[list[dict[str, Any]], dict[str, list[float]]]:
+                       cost: float, min_days: int | None = None) -> tuple[list[dict[str, Any]], dict[str, list[float]]]:
     """Unseen forecasts sorted into equally filled groups, most bearish first.
 
     Each group is traded the way its forecasts point (the bearish half short, the bullish half
@@ -102,7 +121,7 @@ def probability_groups(p_up: np.ndarray, gross: np.ndarray, time_ms: np.ndarray,
             continue
         side = 1.0 if b >= (len(cuts) + 1) / 2 else -1.0
         net = side * gross[pick] - cost
-        summary = trade_summary(net, time_ms[pick], fold[pick], cost=cost)
+        summary = trade_summary(net, time_ms[pick], fold[pick], cost=cost, min_days=min_days)
         groups.append({
             "index": b, "side": "buy" if side > 0 else "sell",
             "p_lo": float(cuts[b - 1]) if b > 0 else 0.0, "p_hi": float(cuts[b]) if b < len(cuts) else 1.0,
@@ -119,7 +138,7 @@ def calibrated(p_up: np.ndarray | float, calibration: dict[str, list[float]]) ->
 
 
 def pattern_table(events: Events, p_up: np.ndarray, fold: np.ndarray, windows: list[tuple[int, int]], *,
-                  cost: float, days: float, delay: int = 0) -> list[dict[str, Any]]:
+                  cost: float, days: float, delay: int = 0, min_days: int | None = None) -> list[dict[str, Any]]:
     """Every named pattern: what followed it, and what trading it returned on months not seen.
 
     In each test month a pattern is traded in the direction that paid on its earlier cases:
@@ -156,7 +175,7 @@ def pattern_table(events: Events, p_up: np.ndarray, fold: np.ndarray, windows: l
             row["by_month"].append({"start_ms": int(lo), "n": int(test.sum()), "net": float(net[test].mean()),
                                     "side": "buy" if side > 0 else "sell"})
         taken = np.isfinite(net)
-        row["oos"] = trade_summary(net[taken], events.time_ms[taken], fold[taken], cost=cost)
+        row["oos"] = trade_summary(net[taken], events.time_ms[taken], fold[taken], cost=cost, min_days=min_days)
         if taken.any():
             row["hit_rate"] = float((side_of[taken] * gross[taken] > 0).mean())
             for j in np.unique(events.col[taken]):
@@ -164,7 +183,7 @@ def pattern_table(events: Events, p_up: np.ndarray, fold: np.ndarray, windows: l
                 row["by_coin"][events.symbols[j]] = {"n": int(mine.sum()), "net": float(net[mine].mean())}
         agreed = taken & np.isfinite(p_up)
         agreed &= np.where(side_of > 0, p_up, 1.0 - p_up) >= ML_BAR
-        row["ml"] = {**trade_summary(net[agreed], events.time_ms[agreed], fold[agreed], cost=cost),
+        row["ml"] = {**trade_summary(net[agreed], events.time_ms[agreed], fold[agreed], cost=cost, min_days=min_days),
                      "share": float(agreed.sum() / taken.sum()) if taken.any() else None}
         table.append(row)
     return sorted(table, key=lambda r: (not r["oos"]["edge"], -(r["oos"]["t_stat"] or 0.0)))
@@ -174,7 +193,7 @@ def train_timeframe(events: Events, windows: list[tuple[int, int]], settings: di
                     progress: Callable[[int, int], None] | None = None) -> dict[str, Any]:
     """Walk-forward test, pattern table and final model of one timeframe; writes the model and the cases."""
     cost = float(settings["cost_bps"]) / 1e4
-    step = TIMEFRAMES[events.timeframe]
+    min_days = settings.get("min_days")
     p, fold = walk_forward(events, windows, settings, progress)
     p_up = np.where(events.direction > 0, p, 1.0 - p)
     ref = HORIZONS.index(REF_HORIZON)
@@ -184,7 +203,8 @@ def train_timeframe(events: Events, windows: list[tuple[int, int]], settings: di
         raise ValueError(f"{events.timeframe}: too little history to test (only {int(scored.sum())} cases after the "
                          "first training span); use a longer period")
     scores = classification_scores(events.follow[scored].astype(np.int32), p[scored])
-    groups, calibration = probability_groups(p_up[scored], gross[scored], events.time_ms[scored], fold[scored], cost)
+    groups, calibration = probability_groups(p_up[scored], gross[scored], events.time_ms[scored], fold[scored], cost,
+                                             min_days)
     folds = []
     for k, (lo, hi) in enumerate(windows):
         mine = scored & (fold == k)
@@ -192,9 +212,9 @@ def train_timeframe(events: Events, windows: list[tuple[int, int]], settings: di
             continue
         folds.append({"index": k, "start_ms": int(lo), "end_ms": int(hi), "rows": int(mine.sum()),
                       "auc": classification_scores(events.follow[mine].astype(np.int32), p[mine])["auc"]})
-    days = max(1.0, events.usable_bars * step / 1440.0)
+    days = max(1.0, events.usable_bars * step_ms(events.timeframe) / MS_PER_DAY)
     patterns = pattern_table(events, p_up, fold, windows, cost=cost, days=days,
-                             delay=int(settings.get("delay_minutes", 0)))
+                             delay=entry_delay_seconds(settings), min_days=min_days)
 
     known = np.isfinite(events.follow)
     model = _model(settings).fit(events.features[known], events.follow[known])
@@ -239,8 +259,13 @@ def run(analysis_id: str, raw_settings: dict[str, Any], defaults: dict[str, Any]
     if not 0 <= float(settings["cost_bps"]) <= 200:
         raise ValueError("the round-trip cost must be between 0 and 200 basis points")
     symbols = [settings["leader"]] + settings["coins"]
+    gone = [tf for tf in settings["timeframes"] if tf not in TIMEFRAMES]
+    if gone:
+        raise ValueError(f"this study has {', '.join(gone)} bars, which are no longer used (the timeframes are "
+                         f"{', '.join(TIMEFRAMES)}); run the study again")
     progress(0.02, "loading bars", f"{len(symbols)} coins")
     market: Market = load_market(symbols, settings["start"], settings["end"], settings["timeframes"], store=data_store)
+    settings.update(test_plan(market.start_ms, market.end_ms, settings))     # weeks instead of months for a short history
     windows = fold_windows(market.start_ms, market.end_ms, min_train_days=settings["min_train_days"],
                            test_days=settings["test_days"])
     if not windows:
@@ -254,7 +279,8 @@ def run(analysis_id: str, raw_settings: dict[str, Any], defaults: dict[str, Any]
             events = events_of(market, tf, settings)
             if events is None:
                 raise ValueError(f"{tf}: the period is too short")
-            log(f"{tf}: {events.n:,} cases from {events.impact_bars:,} impacts; testing {len(windows)} months")
+            log(f"{tf}: {events.n:,} cases from {events.impact_bars:,} impacts; testing {len(windows)} "
+                f"{'weeks' if settings['test_days'] < 28 else 'months'}")
             result = train_timeframe(
                 events, windows, settings, target,
                 progress=lambda done, total, i=i, tf=tf: progress(0.05 + 0.95 * (i + 0.9 * done / total) / len(names),
@@ -277,7 +303,8 @@ def run(analysis_id: str, raw_settings: dict[str, Any], defaults: dict[str, Any]
         "created_at": utc_now().isoformat(timespec="seconds"), "settings": settings,
         "data": {"start_ms": market.start_ms, "end_ms": market.end_ms,
                  "test_from_ms": windows[0][0], "test_months": len(windows)},
-        "rules": {**rules(), "ml_bar": ML_BAR, "ref_horizon": REF_HORIZON, "horizons": list(HORIZONS)},
+        "rules": {**rules(), "min_days": settings["min_days"], "ml_bar": ML_BAR, "ref_horizon": REF_HORIZON,
+                  "horizons": list(HORIZONS)},
         "timeframes": timeframes, "ranking": ranking,
         "elapsed_seconds": round(time.perf_counter() - started, 1),
     }
@@ -285,8 +312,8 @@ def run(analysis_id: str, raw_settings: dict[str, Any], defaults: dict[str, Any]
     document["summary"] = {
         "leader": settings["leader"], "coins": settings["coins"], "start": settings["start"],
         "end": ms_to_iso(market.end_ms - MS_PER_MINUTE)[:10], "timeframes": list(timeframes),
-        "threshold": settings["threshold"], "delay_minutes": settings["delay_minutes"],
-        "cost_bps": float(settings["cost_bps"]),
+        "threshold": settings["threshold"], "delay_seconds": entry_delay_seconds(settings),
+        "test_days": settings["test_days"], "cost_bps": float(settings["cost_bps"]),
         "cases": sum(v["events"] for v in timeframes.values()),
         "patterns": len(ranking), "edges": sum(r["edge"] for r in ranking),
         "auc": {tf: v["auc"] for tf, v in timeframes.items()},
